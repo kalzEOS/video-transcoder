@@ -477,7 +477,10 @@ async fn probe_file_mode(
                     if verify_decode && frames.is_empty() {
                         return Err("Encoded video contains no decodable pictures".into());
                     }
-                    for frame in frames {
+                    // Track frame metadata separately from stream headers: the
+                    // latter do not tell us which picture actually carries it.
+                    let mut seen_frame_hdr = Vec::new();
+                    for (index, frame) in frames.iter().enumerate() {
                         let frame_format = crate::video_format::VideoFormat::from_stream(frame);
                         if !crate::video_format::known(&video_format.primaries) {
                             video_format.primaries = frame_format.primaries;
@@ -491,7 +494,19 @@ async fn probe_file_mode(
                         if !crate::video_format::known(&video_format.range) {
                             video_format.range = frame_format.range;
                         }
-                        video_format.absorb_side_data(&frame["side_data_list"]);
+                        let mut first_seen = false;
+                        for metadata in frame_format.static_hdr {
+                            if !video_format.static_hdr.contains(&metadata) {
+                                video_format.static_hdr.push(metadata.clone());
+                            }
+                            if !seen_frame_hdr.contains(&metadata) {
+                                seen_frame_hdr.push(metadata);
+                                first_seen = true;
+                            }
+                        }
+                        if index > 0 && first_seen {
+                            video_format.static_hdr_keyframes.push(index);
+                        }
                         if let Some(data) = frame["side_data_list"].as_array() {
                             has_hdr10plus |= data.iter().any(|v| {
                                 v["side_data_type"].as_str().is_some_and(|s| {

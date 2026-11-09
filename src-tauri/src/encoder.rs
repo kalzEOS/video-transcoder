@@ -1363,6 +1363,11 @@ async fn handle_post_encode(
             && !is_copy
             && !tone_mapped
             && (!settings.compatibility_mode || queue[idx].probe.video_codec == "h264")
+            // A rejected encode must reach recovery, not be discarded by the
+            // optional size-based remux of the source.
+            && validate_encoded_output(&queue[idx].probe, output_str, tone_mapped, sink)
+                .await
+                .is_ok()
         {
             sink.log(&format!(
                 "  WARNING: Output ({:.1}MB) larger than source ({:.1}MB) - remuxing source instead",
@@ -2556,9 +2561,7 @@ async fn encode_single_file(
                 &ffmpeg_args,
                 &retry_args,
                 hardware_decode,
-                source_format,
                 item_duration_secs,
-                tonemap_filter.is_some(),
                 &ffmpeg_ctx,
             )
             .await
@@ -3398,31 +3401,20 @@ fn durations_match(
         || (rebase.abs() <= 1.0 && (difference - rebase).abs() <= tolerance)
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run_with_decode_retry(
     primary: &[String],
     software_decode: &[String],
     hardware_decode: bool,
-    format: &crate::video_format::VideoFormat,
     duration: f64,
-    tone_mapped: bool,
     ctx: &FfmpegRunContext<'_>,
 ) -> Result<FfmpegRunResult, String> {
     ctx.sink
         .processing_stage("encoding", "Starting video encoding...", None);
     let result = crate::video_format::decode_retry(hardware_decode, |hardware| {
         let args = if hardware { primary } else if hardware_decode { software_decode } else { primary };
-        async move {
-            let mut result = run_ffmpeg_with_progress(args,duration,None,ctx).await?;
-            if result.exit_code == 0 && !result.was_cancelled_all && !result.was_cancelled_current {
-                let output = crate::probe::probe_file_for_validation(args.last().unwrap(),ctx.sink).await?;
-                if let Err(reason) = format.verify(&output.video_format,tone_mapped) {
-                    ctx.sink.log(&format!("  Encoded output preservation check failed: {reason}"));
-                    result.exit_code = 1;
-                }
-            }
-            Ok(result)
-        }
+        // Only the FFmpeg attempt is retried here. The completed output is
+        // validated and, if rejected, retained by handle_post_encode.
+        run_ffmpeg_with_progress(args, duration, None, ctx)
     }, |result: &Result<FfmpegRunResult,String>| {
         if ctx.batch_control.should_cancel_all() || ctx.batch_control.should_cancel_current() { return false; }
         match result {
@@ -4226,6 +4218,22 @@ fn assemble_ffmpeg_args(parts: &FfmpegAssemblyParts<'_>) -> Vec<String> {
             let params = format.x265_hdr_params();
             if !params.is_empty() {
                 args.extend(["-x265-params".into(), params]);
+            }
+        }
+    }
+
+    if encoder_name == Some("hevc_vaapi") && parts.tonemap_filter.is_none() {
+        if let Some(format) = parts.source_format {
+            if !format.static_hdr_keyframes.is_empty() {
+                // VAAPI writes static HDR SEI only on intra pictures. Keep the
+                // first picture carrying each source payload eligible for SEI.
+                let expression = format
+                    .static_hdr_keyframes
+                    .iter()
+                    .map(|index| format!("eq(n,{index})"))
+                    .collect::<Vec<_>>()
+                    .join("+");
+                args.extend(["-force_key_frames".into(), format!("expr:{expression}")]);
             }
         }
     }

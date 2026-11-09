@@ -12,6 +12,8 @@ pub struct VideoFormat {
     pub matrix: String,
     pub range: String,
     pub static_hdr: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub static_hdr_keyframes: Vec<usize>,
 }
 
 pub fn pixel_depth(format: &str) -> u8 {
@@ -84,6 +86,7 @@ impl VideoFormat {
             matrix: text("color_space"),
             range: text("color_range"),
             static_hdr: Vec::new(),
+            static_hdr_keyframes: Vec::new(),
         };
         result.absorb_side_data(&stream["side_data_list"]);
         result
@@ -383,6 +386,30 @@ mod tests {
             )
             .is_err());
     }
+    #[test]
+    fn dv81_preserves_static_metadata_only_when_present() {
+        let base = VideoFormat::from_stream(&json!({
+            "pix_fmt":"yuv420p10le", "color_primaries":"bt2020",
+            "color_transfer":"smpte2084", "color_space":"bt2020nc"
+        }));
+        assert!(base.hdr10_fallback_error(Some(8), Some(1)).is_none());
+        assert!(base.verify(&base, false).is_ok());
+        assert!(!base.x265_hdr_params().contains("master-display"));
+        assert!(!base.x265_hdr_params().contains("max-cll"));
+
+        let mut source = base.clone();
+        source.absorb_side_data(&json!([
+            {"side_data_type":"Mastering display metadata", "max_luminance":"1000/1"},
+            {"side_data_type":"Content light level metadata", "max_content":912, "max_average":200}
+        ]));
+        assert!(source.hdr10_fallback_error(Some(8), Some(1)).is_none());
+        assert!(source.verify(&base, false).is_err());
+        assert!(source.verify(&source, false).is_ok());
+        let mut changed = source.clone();
+        changed.static_hdr[1]["max_average"] = json!(201);
+        assert!(source.verify(&changed, false).is_err());
+    }
+
     #[test]
     fn twelve_bit_hdr_can_explicitly_tonemap_to_compatibility_sdr() {
         let source = VideoFormat::from_stream(&json!({

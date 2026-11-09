@@ -1173,6 +1173,10 @@ fn hdr_type_label(item: &QueueItem) -> &'static str {
         match p {
             5 => "DV5",
             7 => "DV7",
+            8 if item.probe.dovi_bl_compat_id == Some(1) && item.probe.has_hdr10plus => {
+                "DV8.1 + HDR10+"
+            }
+            8 if item.probe.dovi_bl_compat_id == Some(1) => "DV8.1 (HDR10 base)",
             8 => "DV8",
             _ => "DV",
         }
@@ -1406,6 +1410,12 @@ mod tests {
             item.probe.dovi_profile = Some(profile);
             assert_eq!(hdr_type_label(&item), expected);
         }
+        let mut item = make_hdr_item("/a.mkv", "hevc", 40.0, 60.0);
+        item.probe.dovi_profile = Some(8);
+        item.probe.dovi_bl_compat_id = Some(1);
+        assert_eq!(hdr_type_label(&item), "DV8.1 (HDR10 base)");
+        item.probe.has_hdr10plus = true;
+        assert_eq!(hdr_type_label(&item), "DV8.1 + HDR10+");
     }
 
     #[test]

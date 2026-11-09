@@ -511,6 +511,103 @@ async fn final_validation_failure_keeps_completed_encode_after_transaction_drop(
     assert_eq!(std::fs::read(unrelated).unwrap(), b"unrelated sentinel");
 }
 
+#[tokio::test]
+async fn completed_attempt_with_missing_static_hdr_does_not_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let source = synthetic_source(root.path());
+    let destination = root.path().join("completed.mkv");
+    let mut transaction =
+        crate::output_transaction::OutputTransaction::new(&source, &destination, false).unwrap();
+    let pending = transaction.pending_path().to_path_buf();
+    let retry_output = root.path().join("unexpected-retry.mkv");
+    let copy_args = |path: &Path| {
+        [
+            "-y",
+            "-i",
+            source.to_str().unwrap(),
+            "-c",
+            "copy",
+            path.to_str().unwrap(),
+        ]
+        .map(str::to_owned)
+    };
+    let sink = crate::test_helpers::RecordingSink::new();
+    let ctx = FfmpegRunContext {
+        low_priority: false,
+        temp_dir: Some(root.path()),
+        stderr_log: None,
+        stderr_label: "metadata regression",
+        sink: &sink,
+        batch_control: &crate::test_helpers::NoopBatchControl,
+    };
+    let result = run_with_decode_retry(
+        &copy_args(&pending),
+        &copy_args(&retry_output),
+        true,
+        1.0,
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.exit_code, 0);
+    let mut queue = vec![queue_item(&source).await];
+    queue[0]
+        .probe
+        .video_format
+        .absorb_side_data(&serde_json::json!([
+            {"side_data_type":"Content light level metadata", "max_content":912, "max_average":200}
+        ]));
+    let duration = queue[0].probe.duration_secs;
+    assert!(
+        !handle_post_encode(
+            0,
+            &mut queue,
+            &EncodeDecision::Copy,
+            &pending,
+            &mut transaction,
+            pending.to_str().unwrap(),
+            destination.to_str().unwrap(),
+            "mkv",
+            source.to_str().unwrap(),
+            false,
+            false,
+            false,
+            duration,
+            Some(result.frame_count),
+            &None,
+            root.path(),
+            &settings(root.path()),
+            &AudioStrategy::CopyAll,
+            &mut None,
+            &|_, _| {},
+            &sink,
+        )
+        .await
+    );
+    drop(transaction);
+    assert_eq!(queue[0].status, QueueItemStatus::Failed);
+    assert!(!destination.exists());
+    let recovered = std::fs::read_dir(root.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("failed-validation-")
+        })
+        .unwrap()
+        .path();
+    assert!(recovered.join("completed-output.mkv").is_file());
+    let report = std::fs::read_to_string(recovered.join("validation-report.json")).unwrap();
+    assert!(report.contains("Required static HDR metadata was lost or changed"));
+    assert!(!retry_output.exists());
+    assert!(!sink
+        .take_logs()
+        .iter()
+        .any(|line| line.contains("CMD (decode fallback)")));
+}
+
 struct FallbackControl {
     offered: std::sync::atomic::AtomicBool,
     accept: bool,

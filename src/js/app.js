@@ -693,6 +693,7 @@
         const hdrText = hdrTypeLabel(item);
         const c5 = tr.children[5];
         if (c5.textContent !== hdrText) c5.textContent = hdrText;
+        if (c5.title !== hdrText) c5.title = hdrText;
 
         // Cell 6: source bitrate
         const srcText = item.videoBitrateMbps > 0
@@ -801,6 +802,7 @@
         // HDR type
         const tdHdr = document.createElement('td');
         tdHdr.textContent = hdrTypeLabel(item);
+        tdHdr.title = tdHdr.textContent;
         tr.appendChild(tdHdr);
 
         // Source bitrate
@@ -967,6 +969,9 @@
 	// ── HDR type label from queue item ──
     function hdrTypeLabel(item) {
       if (item.doviProfile != null) {
+        if (item.doviProfile === 8 && item.doviBlCompatId === 1) {
+          return item.hasHdr10plus ? 'DV8.1 + HDR10+' : 'DV8.1 (HDR10 base)';
+        }
         return 'DV' + item.doviProfile + (item.hasHdr10plus ? ' + HDR10+' : '');
       }
       if (item.hasHdr10plus) return 'HDR10+';
