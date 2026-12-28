@@ -99,7 +99,10 @@ pub async fn extract_hdr10plus_in(
     let order =
         crate::metadata_order::packet_order(source_path, frames.len(), temp_dir.path(), sink)
             .await?;
-    let frames = crate::metadata_order::to_presentation(frames, &order);
+    let mut frames = crate::metadata_order::to_presentation(frames, &order);
+    for nalu in frames.iter_mut().flatten() {
+        *nalu = crate::sei::retain(nalu, is_hdr10plus_message).ok_or("Invalid HDR10+ SEI")?;
+    }
     let mut count = 0;
     for (index, frame) in frames.iter().enumerate() {
         crate::pipeline_progress::frames(
@@ -217,6 +220,11 @@ pub async fn inject_hdr10plus(
             if nalu.nal_type == hevc_utils::HEVC_NAL_SEI_PREFIX
                 && parse_hdr10plus_from_sei_nalu(&nalu.data).is_some()
             {
+                // Drop the encoder's HDR10+ but keep its other messages.
+                let others = crate::sei::retain(&nalu.data, |k, p| !is_hdr10plus_message(k, p));
+                if let Some(others) = others {
+                    writer.write_nalu(&others)?;
+                }
                 return Ok(());
             }
 
@@ -253,7 +261,13 @@ pub async fn inject_hdr10plus(
         None,
     );
     let probe = crate::probe::probe_file(&encoded_path.to_string_lossy(), sink).await?;
-    let fps = probe.video_fps.to_string();
+    // The probed rate can be a fallback guess; trust it only if the packet
+    // timestamps agree.
+    let fps = match timeline.fps {
+        Some(measured) if (probe.video_fps - measured).abs() > measured * 0.002 => measured,
+        _ => probe.video_fps,
+    }
+    .to_string();
     // Raw FFmpeg HEVC demuxing cannot reliably reconstruct B-frame PTS.
     // GPAC reconstructs composition offsets from picture order before remux.
     if mp4box_path().is_err() {
@@ -269,19 +283,17 @@ pub async fn inject_hdr10plus(
         temp_dir.path().display()
     ));
     let mut packager = mp4box_command()?;
-    packager
-        .env("TMPDIR", temp_dir.path())
-        .env("TMP", temp_dir.path())
-        .env("TEMP", temp_dir.path());
+    packager.env("TMPDIR", ".").env("TMP", ".").env("TEMP", ".");
     let child = packager
         .kill_on_drop(true)
+        .current_dir(temp_dir.path())
         .args([
             "-tmp",
-            &temp_dir.path().to_string_lossy(),
+            ".",
             "-add",
-            &format!("{}#video:fps={fps}", injected_hevc.display()),
+            &format!("injected.h265#video:fps={fps}"),
             "-newfs",
-            &video_mp4.to_string_lossy(),
+            "hdr10plus-video.mp4",
         ])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -304,7 +316,7 @@ pub async fn inject_hdr10plus(
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type,codec_name:stream_disposition",
+            "stream=codec_type,codec_name:stream_disposition:stream_tags=language,title",
             "-of",
             "json",
             &encoded_path.to_string_lossy(),
@@ -343,6 +355,8 @@ pub async fn inject_hdr10plus(
         "1",
         "-map_chapters",
         "1",
+        "-disposition:v:0",
+        &video_disposition(&stream_json),
         "-c",
         "copy",
         "-strict",
@@ -361,6 +375,7 @@ pub async fn inject_hdr10plus(
         remux.args(["-max_interleave_delta", "0"]);
     }
     remux.args(track_args);
+    remux.args(video_tag_args(&stream_json));
     let child = remux
         .arg(output_path)
         .stdout(std::process::Stdio::null())
@@ -389,6 +404,43 @@ pub async fn inject_hdr10plus(
         success: true,
         message: format!("HDR10+ preserved ({} frames)", sei_index),
     })
+}
+
+/// GPAC's MP4 carries its own handler name and none of the track's tags. Set
+/// them explicitly: `-map_metadata:s` would stop FFmpeg copying other tracks'.
+fn video_tag_args(probe: &serde_json::Value) -> Vec<String> {
+    let video = probe["streams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|s| s["codec_type"] == "video");
+    ["language", "title", "handler_name"]
+        .into_iter()
+        .flat_map(|key| {
+            // An empty value removes the tag.
+            let value = video.and_then(|s| s["tags"][key].as_str()).unwrap_or("");
+            ["-metadata:s:v:0".to_string(), format!("{key}={value}")]
+        })
+        .collect()
+}
+
+fn video_disposition(probe: &serde_json::Value) -> String {
+    let flags: Vec<_> = probe["streams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|s| s["codec_type"] == "video")
+        .and_then(|s| s["disposition"].as_object())
+        .into_iter()
+        .flatten()
+        .filter(|(_, v)| v.as_u64() == Some(1))
+        .map(|(k, _)| k.as_str())
+        .collect();
+    if flags.is_empty() {
+        "0".into()
+    } else {
+        flags.join("+")
+    }
 }
 
 /// Runtime lookup occurs only for explicitly requested metadata preservation.
@@ -594,6 +646,13 @@ pub async fn verify_output(
 
 // ── Helpers ───────────────────────────────────────────────────────
 
+fn is_hdr10plus_message(kind: usize, payload: &[u8]) -> bool {
+    kind == 4
+        && payload.len() >= 5
+        && payload[0] == ITU_T35_COUNTRY_CODE_US
+        && u16::from_be_bytes([payload[1], payload[2]]) == HDR10PLUS_PROVIDER_CODE
+}
+
 /// Parse an HDR10+ ITU-T T.35 payload from a SEI_PREFIX NAL unit's data.
 /// Returns the raw T.35 payload (including country code) if found.
 pub(crate) fn parse_hdr10plus_from_sei_nalu(nalu_data: &[u8]) -> Option<Vec<u8>> {
@@ -634,11 +693,7 @@ pub(crate) fn parse_hdr10plus_from_sei_nalu(nalu_data: &[u8]) -> Option<Vec<u8>>
         }
         let end = pos.checked_add(size)?;
         let payload = rbsp.get(pos..end)?;
-        if kind == 4
-            && payload.len() >= 5
-            && payload[0] == ITU_T35_COUNTRY_CODE_US
-            && u16::from_be_bytes([payload[1], payload[2]]) == HDR10PLUS_PROVIDER_CODE
-        {
+        if is_hdr10plus_message(kind, payload) {
             return Some(payload.to_vec());
         }
         pos = end;

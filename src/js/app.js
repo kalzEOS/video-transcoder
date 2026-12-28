@@ -197,7 +197,7 @@
         // Preserve the user's previous explicit choice when migrating the
         // two-checkbox configuration. New installations default to Auto.
         selHdrMode.value = cfg.hdrMode || (cfg.preserveHdr10plus ? 'hdr10plus'
-          : cfg.preserveHdr === false ? 'sdr' : cfg.preserveHdr === true ? 'hdr10' : 'auto');
+          : cfg.preserveHdr === false ? 'sdr' : 'auto');
         chkPrecision.checked = cfg.precisionMode || false;
         chkHardwareDecoding.checked = cfg.hardwareDecoding || false;
 		chkPreserveAv1.checked = cfg.preserveAv1 || false;

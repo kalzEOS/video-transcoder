@@ -10,7 +10,8 @@ use std::{
 };
 
 struct Snapshot {
-    identity: same_file::Handle,
+    // Holds the file open; released before Windows has to rename over it.
+    identity: Option<same_file::Handle>,
     len: u64,
     modified: Option<SystemTime>,
     permissions: fs::Permissions,
@@ -24,7 +25,7 @@ impl Snapshot {
             return Err(std::io::Error::other("Expected a regular file"));
         }
         Ok(Self {
-            identity,
+            identity: Some(identity),
             len: metadata.len(),
             modified: metadata.modified().ok(),
             permissions: metadata.permissions(),
@@ -33,7 +34,8 @@ impl Snapshot {
 
     fn unchanged(&self, path: &Path) -> bool {
         Self::read(path).is_ok_and(|current| {
-            self.identity == current.identity
+            self.identity.is_some()
+                && self.identity == current.identity
                 && self.len == current.len
                 && self.modified == current.modified
         })
@@ -161,7 +163,15 @@ impl OutputTransaction {
                 .map_err(|e| format!("Cannot preserve destination permissions: {e}"))?;
         }
         let pending = self.pending.take().unwrap();
-        let result = if self.destination_snapshot.is_some() {
+        let destination_exists = self.destination_snapshot.is_some();
+        // Windows cannot rename over a file that is still open here.
+        if let Some(snapshot) = &mut self.destination_snapshot {
+            snapshot.identity = None;
+        }
+        if self.replaces_source {
+            self.source_snapshot.identity = None;
+        }
+        let result = if destination_exists {
             pending.persist(&self.destination)
         } else {
             pending.persist_noclobber(&self.destination)

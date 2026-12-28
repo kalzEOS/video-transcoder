@@ -14,6 +14,7 @@ mod process_control;
 pub mod queue;
 pub mod remote;
 mod remote_delivery;
+mod sei;
 pub mod staging;
 pub mod temp_workspace;
 pub mod tracks;

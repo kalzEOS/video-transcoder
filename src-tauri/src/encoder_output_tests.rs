@@ -1152,7 +1152,17 @@ async fn custom_hdr10plus_workspace_preserves_transaction_tracks_and_source() {
     )
     .await
     .unwrap();
-    assert_eq!(hash(&source), hash(&mp4));
+    // FFmpeg adds container-specific headers and side data for MP4; compare
+    // only each stream's index, size and checksum.
+    let payload = |path: &Path| -> Vec<String> {
+        String::from_utf8(hash(path))
+            .unwrap()
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(|line| line.split(',').take(3).collect::<Vec<_>>().join(","))
+            .collect()
+    };
+    assert_eq!(payload(&source), payload(&mp4));
 }
 
 #[tokio::test(flavor = "multi_thread")]

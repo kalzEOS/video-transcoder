@@ -464,8 +464,20 @@ pub async fn detect_encoders(sink: &dyn EventSink) -> (Vec<EncoderInfo>, Vec<Str
             ));
         }
         let devices = hardware_probe_devices(candidate.name, &render_nodes);
+        // With several GPUs, prefer one that also encodes 10-bit (HDR) video.
+        let ten_bit = if candidate.family != "h264" && devices.len() > 1 {
+            first_working_device(devices.clone(), |device| async move {
+                test_encode(candidate.name, device.as_deref(), true)
+                    .await
+                    .is_ok()
+            })
+            .await
+        } else {
+            None
+        };
+        let devices = ten_bit.map_or(devices, |device| vec![device]);
         let verified = first_working_device(devices, |device| async move {
-            let result = test_encode(candidate.name, device.as_deref()).await;
+            let result = test_encode(candidate.name, device.as_deref(), false).await;
             let label = device.as_deref().unwrap_or("default device");
             match result {
                 Ok(()) => {
@@ -505,9 +517,15 @@ pub async fn detect_encoders(sink: &dyn EventSink) -> (Vec<EncoderInfo>, Vec<Str
     }
 
     // Ensure software fallbacks are always present
-    ensure_fallback(&mut video_encoders, "libx265", "hevc");
-    ensure_fallback(&mut video_encoders, "libx264", "h264");
-    ensure_fallback(&mut video_encoders, "libsvtav1", "av1");
+    for (name, family) in [
+        ("libx265", "hevc"),
+        ("libx264", "h264"),
+        ("libsvtav1", "av1"),
+    ] {
+        if available.contains(name) {
+            ensure_fallback(&mut video_encoders, name, family);
+        }
+    }
     if !audio_encoders.iter().any(|e| e == "ac3") {
         audio_encoders.push("ac3".to_string());
     }
@@ -568,7 +586,13 @@ fn qsv_device_args(render_device: &str) -> Vec<String> {
     ]
 }
 
-fn test_encode_args(encoder: &str, render_device: Option<&str>, output: &str) -> Vec<String> {
+fn test_encode_args(
+    encoder: &str,
+    render_device: Option<&str>,
+    output: &str,
+    ten_bit: bool,
+) -> Vec<String> {
+    let pixel = if ten_bit { "p010le" } else { "nv12" };
     let mut args = vec!["-y".into(), "-loglevel".into(), "error".into()];
     #[cfg(target_os = "linux")]
     if let Some(device) = render_device {
@@ -590,28 +614,33 @@ fn test_encode_args(encoder: &str, render_device: Option<&str>, output: &str) ->
     ]);
     #[cfg(target_os = "linux")]
     if is_vaapi_encoder(encoder) {
-        args.extend(["-vf".into(), "format=nv12,hwupload".into()]);
+        args.extend(["-vf".into(), format!("format={pixel},hwupload")]);
     } else if is_qsv_encoder(encoder) {
         args.extend([
             "-vf".into(),
-            "format=nv12,hwupload=extra_hw_frames=64".into(),
+            format!("format={pixel},hwupload=extra_hw_frames=64"),
         ]);
     }
     if !is_vaapi_encoder(encoder) && !is_qsv_encoder(encoder) {
-        args.extend(["-pix_fmt".into(), "nv12".into()]);
+        args.extend(["-pix_fmt".into(), pixel.into()]);
     }
     args.extend(["-c:v".into(), encoder.into(), output.into()]);
     args
 }
 
 /// Test with a real output file: some hardware encoders reject the null muxer.
-async fn test_encode(encoder: &str, render_device: Option<&str>) -> Result<(), String> {
+async fn test_encode(
+    encoder: &str,
+    render_device: Option<&str>,
+    ten_bit: bool,
+) -> Result<(), String> {
     let tmp_file = tempfile::Builder::new()
         .prefix("histv_test_")
         .suffix(".mp4")
         .tempfile()
         .map_err(|e| e.to_string())?;
-    let args = test_encode_args(encoder, render_device, &tmp_file.path().to_string_lossy());
+    let output = tmp_file.path().to_string_lossy();
+    let args = test_encode_args(encoder, render_device, &output, ten_bit);
     let child = ffbin::ffmpeg_command()
         .args(&args)
         .kill_on_drop(true)
@@ -1687,6 +1716,15 @@ async fn encode_single_file(
     {
         resolved.encoder_name = software_fallback(&resolved.codec_family).into();
         sink.log("  Source format requires software encoding to preserve precision/chroma");
+    }
+    // Say so now, rather than failing inside FFmpeg with "Unknown encoder".
+    if resolved.encoder_name == "libsvtav1"
+        && !detected_encoders.iter().any(|e| e.name == "libsvtav1")
+    {
+        sink.log("  ERROR: This FFmpeg has no AV1 software encoder (libsvtav1). Source retained.");
+        queue[idx].status = QueueItemStatus::Failed;
+        sink.queue_item_updated(idx, "Failed");
+        return EncodeFileResult::Failed;
     }
     let file_encoder = &resolved.encoder_name;
     let file_codec_family = &resolved.codec_family;
@@ -3166,6 +3204,13 @@ pub async fn run_encode_loop(
                 None
             };
 
+            // A staged encode can only delete its local copy, so remember the
+            // real source in case --delete-source has to remove it afterwards.
+            let staged_source = original.and_then(|path| {
+                let metadata = std::fs::metadata(path).ok()?;
+                Some((path.to_string(), metadata.len(), metadata.modified().ok()))
+            });
+
             let result = encode_single_file(
                 idx,
                 queue,
@@ -3228,6 +3273,21 @@ pub async fn run_encode_loop(
                             }
                         }
                     } else {
+                        if settings.delete_source {
+                            if let Some((path, len, modified)) = &staged_source {
+                                let unchanged = std::fs::metadata(path).is_ok_and(|m| {
+                                    m.len() == *len && m.modified().ok() == *modified
+                                });
+                                let removed = if unchanged {
+                                    std::fs::remove_file(path).map_err(|e| e.to_string())
+                                } else {
+                                    Err("it changed while encoding".into())
+                                };
+                                if let Err(reason) = removed {
+                                    sink.log(&format!("  WARNING: Source retained: {reason}"));
+                                }
+                            }
+                        }
                         queue[idx].status = QueueItemStatus::Done;
                         sink.queue_item_updated(idx, "Done");
                         done_count += 1;
@@ -6647,7 +6707,7 @@ mod tests {
         assert_eq!(resolved.encoder_name, "hevc_vaapi");
         for encoder in &encoders {
             let device = encoder_render_device(&encoders, &encoder.name);
-            let probe = test_encode_args(&encoder.name, device, "probe.mp4");
+            let probe = test_encode_args(&encoder.name, device, "probe.mp4", false);
             for pix_fmt in ["nv12", "p010le"] {
                 let args = device_test_args(&encoder.name, device, pix_fmt);
                 if is_qsv_encoder(&encoder.name) {
@@ -6707,7 +6767,7 @@ mod tests {
 
     #[test]
     fn detection_uses_hd_frames_above_amd_minimum_width() {
-        let args = test_encode_args("hevc_nvenc", None, "probe.mp4");
+        let args = test_encode_args("hevc_nvenc", None, "probe.mp4", false);
         let source = &args[args.iter().position(|a| a == "-i").unwrap() + 1];
         let size = source
             .split(':')

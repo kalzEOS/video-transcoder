@@ -48,6 +48,8 @@ pub async fn packet_order(
 pub struct PacketTimeline {
     pub rank: Vec<usize>,
     pub first_pts: f64,
+    /// Average rate of the constant-rate timeline, if there are two pictures.
+    pub fps: Option<f64>,
 }
 
 pub async fn packet_timeline(
@@ -116,7 +118,13 @@ pub async fn packet_timeline(
     }
     let rank = rank_timestamps(&pts)?;
     let first_pts = pts.iter().copied().fold(f64::INFINITY, f64::min);
-    Ok(PacketTimeline { rank, first_pts })
+    let last_pts = pts.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let fps = (pts.len() > 1).then(|| (pts.len() - 1) as f64 / (last_pts - first_pts));
+    Ok(PacketTimeline {
+        rank,
+        first_pts,
+        fps,
+    })
 }
 
 pub fn to_presentation<T: Default>(mut frames: Vec<T>, rank: &[usize]) -> Vec<T> {
