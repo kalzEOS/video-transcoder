@@ -54,6 +54,8 @@
     const chkPrecision    = $('#chk-precision');
     const chkHardwareDecoding = $('#chk-hardware-decoding');
     const hdrModeNote = $('#hdr-mode-note');
+    const compatHdr = createCompatHdrMemory();
+    let av1BeforeCompat = false; // Restored when Compatibility is switched off.
     const numThreads      = $('#num-threads');
     const chkLowPriority  = $('#chk-low-priority');
     const selTheme        = $('#sel-theme');
@@ -203,7 +205,8 @@
         // Enforce mutual exclusion on load (compat wins if both are saved)
         if (chkCompat.checked) {
           chkPreserveAv1.checked = false;
-          selHdrMode.value = 'sdr';
+          // The earlier choice is not saved, so fall back to Auto.
+          selHdrMode.value = compatHdr.apply('auto', true);
         }
         updateHdrModeNote();
         numThreads.value = cfg.threads ?? 0;
@@ -1499,6 +1502,7 @@
       chkPreserveAv1.addEventListener('change', () => {
         if (chkPreserveAv1.checked) {
           chkCompat.checked = false;
+          selHdrMode.value = compatHdr.apply(selHdrMode.value, false);
         }
         updateEncoderSummary();
         updateHdrModeNote();
@@ -1510,9 +1514,12 @@
 
       chkCompat.addEventListener('change', () => {
         if (chkCompat.checked) {
+          av1BeforeCompat = chkPreserveAv1.checked;
           chkPreserveAv1.checked = false;
-          selHdrMode.value = 'sdr';
+        } else {
+          chkPreserveAv1.checked = av1BeforeCompat;
         }
+        selHdrMode.value = compatHdr.apply(selHdrMode.value, chkCompat.checked);
         updateHdrModeNote();
         updateBatchButtons();
         updateEncoderSummary();
@@ -1550,7 +1557,11 @@
       });
 
       selHdrMode.addEventListener('change', () => {
-        if (selHdrMode.value !== 'sdr') chkCompat.checked = false;
+        if (selHdrMode.value !== 'sdr') {
+          if (chkCompat.checked) chkPreserveAv1.checked = av1BeforeCompat;
+          chkCompat.checked = false;
+          compatHdr.forget();
+        }
         updateHdrModeNote();
         updateBatchButtons();
         updateEncoderSummary();
@@ -1727,9 +1738,11 @@
         numQpI.value = p.qpI;
         numQpP.value = p.qpP;
         setPeakMultiplier(p.peak);
+        // Presets decide AV1; remember it only when one turns Compatibility on.
+        if (!chkCompat.checked) av1BeforeCompat = p.compat && chkPreserveAv1.checked;
         chkCompat.checked = p.compat;
         chkPreserveAv1.checked = p.av1;
-        selHdrMode.value = profileHdrSelection(selHdrMode.value, p.compat);
+        selHdrMode.value = compatHdr.apply(selHdrMode.value, p.compat);
         updateHdrModeNote();
         updateBatchButtons();
         chkPrecision.checked = false;

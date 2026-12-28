@@ -279,7 +279,9 @@ impl VideoFormat {
                 ("matrix", &self.matrix, &output.matrix),
                 ("range", &self.range, &output.range),
             ] {
-                if known(source) && source != encoded {
+                // Unset range means limited ("tv") for YUV; MP4 remuxes drop the tag.
+                let implied = name == "range" && source == "tv" && !known(encoded);
+                if known(source) && source != encoded && !implied {
                     return Err(format!("Color {name} changed: {source} -> {encoded}"));
                 }
             }
@@ -540,5 +542,18 @@ mod tests {
         )
         .await;
         assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn untagged_output_range_counts_as_limited_only() {
+        let format = |range: &str| VideoFormat {
+            pixel_format: "yuv420p".into(),
+            bit_depth: 8,
+            range: range.into(),
+            ..Default::default()
+        };
+        assert!(format("tv").verify(&format(""), false).is_ok());
+        assert!(format("pc").verify(&format(""), false).is_err());
+        assert!(format("tv").verify(&format("pc"), false).is_err());
     }
 }

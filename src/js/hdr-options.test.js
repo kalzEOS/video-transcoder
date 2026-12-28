@@ -1,19 +1,25 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { profileHdrSelection, hdrModeAvailability } = require('./hdr-options.js');
+const { createCompatHdrMemory, hdrModeAvailability } = require('./hdr-options.js');
 
-test('quality presets preserve an HDR10+ selection, including one loaded from config', () => {
-  assert.equal(profileHdrSelection('hdr10plus', false), 'hdr10plus');
-});
-
-test('quality presets preserve Auto, HDR10 or explicit SDR selection', () => {
-  for (const mode of ['auto', 'hdr10', 'sdr']) {
-    assert.equal(profileHdrSelection(mode, false), mode);
+test('turning Compatibility off restores the previous HDR mode', () => {
+  for (const mode of ['auto', 'hdr10', 'hdr10plus', 'sdr']) {
+    const memory = createCompatHdrMemory();
+    assert.equal(memory.apply(mode, true), 'sdr');
+    assert.equal(memory.apply('sdr', true), 'sdr');
+    assert.equal(memory.apply('sdr', false), mode);
   }
 });
 
-test('Compatibility mode deliberately selects SDR', () => {
-  assert.equal(profileHdrSelection('hdr10plus', true), 'sdr');
+test('presets without Compatibility keep the selection', () => {
+  assert.equal(createCompatHdrMemory().apply('hdr10plus', false), 'hdr10plus');
+});
+
+test('an explicit HDR choice replaces the remembered one', () => {
+  const memory = createCompatHdrMemory();
+  memory.apply('hdr10', true);
+  memory.forget();
+  assert.equal(memory.apply('auto', false), 'auto');
 });
 
 test('only compatible queued sources enable HDR10+ while early metadata absence remains inconclusive', () => {

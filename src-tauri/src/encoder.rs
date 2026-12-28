@@ -1391,7 +1391,7 @@ async fn handle_post_encode(
                 "-i".into(),
                 item_full_path.into(),
                 "-map".into(),
-                "0:v".into(),
+                "0:v:0".into(),
             ];
             remux_args.extend(audio_map);
 

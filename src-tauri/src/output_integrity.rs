@@ -21,15 +21,17 @@ impl Stream {
         dts: Option<f64>,
         duration: Option<f64>,
         fps: f64,
+        strict: bool,
     ) -> Result<(), String> {
         self.packets += 1;
         if let Some(dts) = dts {
-            if self.last_dts.is_some_and(|last| dts < last - 0.000001) {
+            if strict && self.last_dts.is_some_and(|last| dts < last - 0.000001) {
                 return Err("Non-monotonic packet decode timestamps".into());
             }
             self.last_dts = Some(dts);
         }
-        if let Some(pts) = pts {
+        // Some containers (AVI) carry no presentation timestamps.
+        if let Some(pts) = pts.or(dts) {
             self.first = Some(self.first.map_or(pts, |old| old.min(pts)));
             let end = pts + duration.filter(|v| *v > 0.0).unwrap_or(1.0 / fps.max(1.0));
             self.end = Some(self.end.map_or(end, |old| old.max(end)));
@@ -49,7 +51,7 @@ impl Stream {
 struct Scan(BTreeMap<usize, Stream>);
 
 impl Scan {
-    fn line(&mut self, line: &str, fps: f64) -> Result<(), String> {
+    fn line(&mut self, line: &str, fps: f64, strict: bool) -> Result<(), String> {
         let mut fields = line.split('|');
         let kind = fields.next().unwrap_or_default();
         if !matches!(kind, "packet" | "stream") {
@@ -80,6 +82,7 @@ impl Scan {
                 number("dts_time"),
                 number("duration_time"),
                 fps,
+                strict,
             )?;
         }
         Ok(())
@@ -90,7 +93,9 @@ impl Scan {
     }
 }
 
-async fn scan(path: &str, fps: f64, sink: &dyn EventSink) -> Result<Scan, String> {
+/// `strict` is for our own output. Sources that FFmpeg can still encode often
+/// have decoder messages or timestamp jumps, so those do not reject them.
+async fn scan(path: &str, fps: f64, strict: bool, sink: &dyn EventSink) -> Result<Scan, String> {
     let mut child = crate::ffmpeg::ffprobe_command()
         .kill_on_drop(true)
         .args(["-v", "error", "-show_packets", "-show_streams", "-show_entries",
@@ -103,14 +108,14 @@ async fn scan(path: &str, fps: f64, sink: &dyn EventSink) -> Result<Scan, String
         let mut lines = BufReader::new(stdout).lines();
         let mut scan = Scan::default();
         while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
-            scan.line(&line, fps)?;
+            scan.line(&line, fps, strict)?;
         }
         Ok::<_, String>(scan)
     });
     let result = crate::pipeline_progress::wait_output(child, sink).await;
     let scan = reader.await.map_err(|e| e.to_string())??;
     let result = result?;
-    if !result.status.success() || !result.stderr.is_empty() {
+    if !result.status.success() || (strict && !result.stderr.is_empty()) {
         return Err(format!(
             "Packet validation failed: {}",
             String::from_utf8_lossy(&result.stderr)
@@ -213,8 +218,8 @@ pub async fn validate(
         "Checking complete video, audio and subtitle timelines...",
         None,
     );
-    let source = scan(source, fps, sink).await?;
-    let output = scan(output, fps, sink).await?;
+    let source = scan(source, fps, false, sink).await?;
+    let output = scan(output, fps, true, sink).await?;
     compare(&source, &output, audio, subtitles, copy_subtitles, fps)
 }
 
@@ -230,10 +235,11 @@ mod tests {
             scan.line(
                 &format!("stream|index={index}|codec_name={codec}|codec_type={kind}"),
                 24.0,
+                true,
             )
             .unwrap();
             for n in 0..count {
-                scan.line(&format!("packet|stream_index={index}|pts_time={}|dts_time={}|duration_time=0.0416666667", n as f64 / 24.0 + offset, n as f64 / 24.0 + offset), 24.0).unwrap();
+                scan.line(&format!("packet|stream_index={index}|pts_time={}|dts_time={}|duration_time=0.0416666667", n as f64 / 24.0 + offset, n as f64 / 24.0 + offset), 24.0, true).unwrap();
             }
         }
         scan
@@ -288,14 +294,37 @@ mod tests {
         assert!(compare(&source, &output, &[(0, true)], 0, true, 24.0).is_ok());
         let mut stream = Stream::default();
         stream
-            .packet(Some(0.08), Some(-0.08), Some(0.04), 24.0)
+            .packet(Some(0.08), Some(-0.08), Some(0.04), 24.0, true)
             .unwrap();
         stream
-            .packet(Some(0.0), Some(-0.04), Some(0.04), 24.0)
+            .packet(Some(0.0), Some(-0.04), Some(0.04), 24.0, true)
             .unwrap();
         assert!(stream
-            .packet(Some(0.04), Some(-0.1), Some(0.04), 24.0)
+            .packet(Some(0.04), Some(-0.1), Some(0.04), 24.0, true)
             .is_err());
+    }
+
+    #[test]
+    fn missing_pts_falls_back_to_dts() {
+        let mut stream = Stream::default();
+        for n in 0..3 {
+            let dts = Some(n as f64 / 24.0);
+            stream
+                .packet(None, dts, Some(1.0 / 24.0), 24.0, true)
+                .unwrap();
+        }
+        assert!(stream.timeline().is_ok());
+    }
+    #[test]
+    fn backwards_dts_rejects_output_but_not_source() {
+        for strict in [true, false] {
+            let mut stream = Stream::default();
+            stream
+                .packet(Some(1.0), Some(1.0), None, 24.0, strict)
+                .unwrap();
+            let result = stream.packet(Some(0.5), Some(0.5), None, 24.0, strict);
+            assert_eq!(result.is_err(), strict);
+        }
     }
 
     #[tokio::test]
