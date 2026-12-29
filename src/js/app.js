@@ -203,8 +203,9 @@
         chkHardwareDecoding.checked = cfg.hardwareDecoding || false;
 		chkPreserveAv1.checked = cfg.preserveAv1 || false;
         chkCompat.checked = cfg.compatibilityMode || false;
-        // Enforce mutual exclusion on load (compat wins if both are saved)
+        // Compat wins on load; a saved AV1 choice returns when it is turned off.
         if (chkCompat.checked) {
+          av1BeforeCompat = chkPreserveAv1.checked;
           chkPreserveAv1.checked = false;
           // The earlier choice is not saved, so fall back to Auto.
           selHdrMode.value = compatHdr.apply('auto', true);
@@ -276,7 +277,7 @@
               hardwareDecoding: chkHardwareDecoding.checked,
               preserveHdr10plus: selHdrMode.value === 'hdr10plus',
 			  compatibilityMode: chkCompat.checked,
-              preserveAv1: chkPreserveAv1.checked,
+              preserveAv1: chkCompat.checked ? av1BeforeCompat : chkPreserveAv1.checked,
               threads: parseInt(numThreads.value, 10) || 0,
               lowPriority: chkLowPriority.checked,
               logDrawerOpen: bottomPanelBody.classList.contains('open'),

@@ -1871,31 +1871,6 @@ async fn encode_single_file(
         sink.log("  HDR → SDR: tonemapping with Hable curve");
     }
 
-    // Replace mode bypasses the prompt only for the source itself. A sibling
-    // file with a different extension is an existing output and needs consent.
-    if !output_transaction.replaces_source()
-        && output_file.exists()
-        && !batch_control.overwrite_always()
-    {
-        let response = batch_control.overwrite_prompt(&final_output_str);
-        match response.as_str() {
-            "no" | "skip" => {
-                sink.log("  Skipped (output exists)");
-                write_log(log_writer, "  Skipped (output exists)");
-                queue[idx].status = QueueItemStatus::Skipped;
-                sink.queue_item_updated(idx, "Skipped");
-                return EncodeFileResult::Skipped;
-            }
-            "always" => {
-                batch_control.set_overwrite_always();
-            }
-            "cancel" => {
-                return EncodeFileResult::CancelledAll;
-            }
-            _ => {} // "yes" - proceed
-        }
-    }
-
     // Correct stale queue bitrate estimates using file size, without writing
     // source tags. Explicit Repair remains available separately.
     let mut item_video_bitrate_mbps = item_video_bitrate_mbps;
@@ -1961,6 +1936,31 @@ async fn encode_single_file(
         queue[idx].status = QueueItemStatus::Failed;
         sink.queue_item_updated(idx, "Failed");
         return EncodeFileResult::Failed;
+    }
+
+    // Replace mode bypasses the prompt only for the source itself. A sibling
+    // file with a different extension is an existing output and needs consent.
+    if !output_transaction.replaces_source()
+        && output_file.exists()
+        && !batch_control.overwrite_always()
+    {
+        let response = batch_control.overwrite_prompt(&final_output_str);
+        match response.as_str() {
+            "no" | "skip" => {
+                sink.log("  Skipped (output exists)");
+                write_log(log_writer, "  Skipped (output exists)");
+                queue[idx].status = QueueItemStatus::Skipped;
+                sink.queue_item_updated(idx, "Skipped");
+                return EncodeFileResult::Skipped;
+            }
+            "always" => {
+                batch_control.set_overwrite_always();
+            }
+            "cancel" => {
+                return EncodeFileResult::CancelledAll;
+            }
+            _ => {} // "yes" - proceed
+        }
     }
 
     if !matches!(decision, EncodeDecision::Copy) && !is_image_source {
