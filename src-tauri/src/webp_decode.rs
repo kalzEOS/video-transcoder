@@ -890,6 +890,7 @@ mod tests {
             assert!(!Path::new(&format!("/proc/{pid}")).exists());
         }
     }
+    #[cfg(target_os = "linux")] // VAAPI only exists there
     #[test]
     fn raw_rgba_vaapi_uses_verified_device_and_nv12_upload() {
         let args = crate::encoder::raw_rgba_encoder_args(
