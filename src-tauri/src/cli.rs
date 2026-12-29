@@ -16,7 +16,6 @@ use std::path::PathBuf;
 #[command(name = "video-transcoder-cli", version, about, long_about = None)]
 pub struct CliArgs {
     /// Files and/or folders to encode
-    #[arg(trailing_var_arg = true)]
     pub inputs: Vec<PathBuf>,
 
     // ── Input ──────────────────────────────────────────────────
@@ -191,7 +190,7 @@ pub struct CliArgs {
     pub local_tmp: Option<PathBuf>,
 
     /// Pause encoding when output partition exceeds this usage percentage.
-    /// Implies --delete-source. Use "off" to disable.
+    /// Add --delete-source if encoded sources should be removed. Use "off" to disable.
     #[arg(long = "disk-limit", default_value = "off", value_name = "PCT")]
     pub disk_limit: String,
 
@@ -506,6 +505,17 @@ impl_fromstr_for_enum!(LogLevel, "quiet" => LogLevel::Quiet, "normal" => LogLeve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn options_after_input_files_are_still_options() {
+        use clap::Parser;
+        let args = CliArgs::parse_from(["cli", "a.mkv", "--dry-run", "b.mkv", "--compat"]);
+        assert!(args.dry_run && args.compat);
+        assert_eq!(
+            args.inputs,
+            ["a.mkv", "b.mkv"].map(std::path::PathBuf::from)
+        );
+    }
 
     /// Helper to call the manually-implemented FromStr (not the
     /// clap-derived one) without ambiguity.

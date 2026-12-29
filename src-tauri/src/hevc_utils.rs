@@ -660,7 +660,7 @@ mod tests {
 
     #[test]
     fn make_tempdir_near_valid_dir() {
-        let td = super::make_tempdir("histv_test_", Some(std::path::Path::new("/tmp")));
+        let td = super::make_tempdir("histv_test_", Some(&std::env::temp_dir()));
         assert!(td.is_ok());
         let td = td.unwrap();
         assert!(td.path().exists());

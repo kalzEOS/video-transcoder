@@ -7,6 +7,7 @@ async fn ffmpeg_error_tail_is_reported_without_file_logging() {
     let sink = RecordingSink::new();
     let control = CancellableBatchControl::new();
     let ctx = FfmpegRunContext {
+        damaged: &Default::default(),
         low_priority: false,
         temp_dir: None,
         stderr_log: None,
@@ -50,6 +51,7 @@ async fn paused_ffmpeg_cancels_and_is_reaped() {
         let sink = sink.clone();
         tokio::spawn(async move {
             let ctx = FfmpegRunContext {
+                damaged: &Default::default(),
                 low_priority: false,
                 temp_dir: None,
                 stderr_log: None,

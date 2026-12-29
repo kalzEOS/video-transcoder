@@ -1,3 +1,4 @@
+mod damage;
 pub mod disk_monitor;
 pub mod encoder;
 pub mod events;
@@ -14,10 +15,14 @@ mod process_control;
 pub mod queue;
 pub mod remote;
 mod remote_delivery;
+mod sei;
+mod source_stamp;
 pub mod staging;
 pub mod temp_workspace;
+mod ten_bit;
 pub mod tracks;
 pub mod video_format;
+mod video_tags;
 pub mod webp_decode;
 mod workspace_registry;
 

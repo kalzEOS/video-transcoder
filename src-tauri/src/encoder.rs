@@ -1,6 +1,7 @@
 use crate::events::{BatchControl, EventSink};
 use crate::ffmpeg as ffbin;
 use crate::queue::{QueueItem, QueueItemStatus};
+use crate::source_stamp::SourceStamp;
 use crate::staging::{StagingContext, WaveItem};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -465,7 +466,7 @@ pub async fn detect_encoders(sink: &dyn EventSink) -> (Vec<EncoderInfo>, Vec<Str
         }
         let devices = hardware_probe_devices(candidate.name, &render_nodes);
         let verified = first_working_device(devices, |device| async move {
-            let result = test_encode(candidate.name, device.as_deref()).await;
+            let result = test_encode(candidate.name, device.as_deref(), false).await;
             let label = device.as_deref().unwrap_or("default device");
             match result {
                 Ok(()) => {
@@ -505,9 +506,15 @@ pub async fn detect_encoders(sink: &dyn EventSink) -> (Vec<EncoderInfo>, Vec<Str
     }
 
     // Ensure software fallbacks are always present
-    ensure_fallback(&mut video_encoders, "libx265", "hevc");
-    ensure_fallback(&mut video_encoders, "libx264", "h264");
-    ensure_fallback(&mut video_encoders, "libsvtav1", "av1");
+    for (name, family) in [
+        ("libx265", "hevc"),
+        ("libx264", "h264"),
+        ("libsvtav1", "av1"),
+    ] {
+        if available.contains(name) {
+            ensure_fallback(&mut video_encoders, name, family);
+        }
+    }
     if !audio_encoders.iter().any(|e| e == "ac3") {
         audio_encoders.push("ac3".to_string());
     }
@@ -568,7 +575,13 @@ fn qsv_device_args(render_device: &str) -> Vec<String> {
     ]
 }
 
-fn test_encode_args(encoder: &str, render_device: Option<&str>, output: &str) -> Vec<String> {
+fn test_encode_args(
+    encoder: &str,
+    render_device: Option<&str>,
+    output: &str,
+    ten_bit: bool,
+) -> Vec<String> {
+    let pixel = if ten_bit { "p010le" } else { "nv12" };
     let mut args = vec!["-y".into(), "-loglevel".into(), "error".into()];
     #[cfg(target_os = "linux")]
     if let Some(device) = render_device {
@@ -590,28 +603,33 @@ fn test_encode_args(encoder: &str, render_device: Option<&str>, output: &str) ->
     ]);
     #[cfg(target_os = "linux")]
     if is_vaapi_encoder(encoder) {
-        args.extend(["-vf".into(), "format=nv12,hwupload".into()]);
+        args.extend(["-vf".into(), format!("format={pixel},hwupload")]);
     } else if is_qsv_encoder(encoder) {
         args.extend([
             "-vf".into(),
-            "format=nv12,hwupload=extra_hw_frames=64".into(),
+            format!("format={pixel},hwupload=extra_hw_frames=64"),
         ]);
     }
     if !is_vaapi_encoder(encoder) && !is_qsv_encoder(encoder) {
-        args.extend(["-pix_fmt".into(), "nv12".into()]);
+        args.extend(["-pix_fmt".into(), pixel.into()]);
     }
     args.extend(["-c:v".into(), encoder.into(), output.into()]);
     args
 }
 
 /// Test with a real output file: some hardware encoders reject the null muxer.
-async fn test_encode(encoder: &str, render_device: Option<&str>) -> Result<(), String> {
+pub(crate) async fn test_encode(
+    encoder: &str,
+    render_device: Option<&str>,
+    ten_bit: bool,
+) -> Result<(), String> {
     let tmp_file = tempfile::Builder::new()
         .prefix("histv_test_")
         .suffix(".mp4")
         .tempfile()
         .map_err(|e| e.to_string())?;
-    let args = test_encode_args(encoder, render_device, &tmp_file.path().to_string_lossy());
+    let output = tmp_file.path().to_string_lossy();
+    let args = test_encode_args(encoder, render_device, &output, ten_bit);
     let child = ffbin::ffmpeg_command()
         .args(&args)
         .kill_on_drop(true)
@@ -643,7 +661,7 @@ async fn test_encode(encoder: &str, render_device: Option<&str>) -> Result<(), S
 /// Let FFmpeg open each candidate so permissions/driver failures are reported
 /// by the same operation that verifies codec support.
 #[cfg(target_os = "linux")]
-fn find_dri_render_nodes_in(dir: &std::path::Path) -> Vec<String> {
+pub(crate) fn find_dri_render_nodes_in(dir: &std::path::Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -669,7 +687,10 @@ fn find_dri_render_nodes_in(dir: &std::path::Path) -> Vec<String> {
     nodes.into_iter().map(|(_, path)| path).collect()
 }
 
-fn encoder_render_device<'a>(encoders: &'a [EncoderInfo], name: &str) -> Option<&'a str> {
+pub(crate) fn encoder_render_device<'a>(
+    encoders: &'a [EncoderInfo],
+    name: &str,
+) -> Option<&'a str> {
     encoders
         .iter()
         .find(|e| e.name == name)
@@ -1311,6 +1332,7 @@ async fn handle_post_encode(
     temp_parent: &std::path::Path,
     settings: &BatchSettings,
     audio_strategy: &AudioStrategy,
+    source_damaged: bool,
     log_writer: &mut Option<std::io::BufWriter<std::fs::File>>,
     write_log: &(dyn Fn(&mut Option<std::io::BufWriter<std::fs::File>>, &str) + Send + Sync),
     sink: &dyn EventSink,
@@ -1391,7 +1413,7 @@ async fn handle_post_encode(
                 "-i".into(),
                 item_full_path.into(),
                 "-map".into(),
-                "0:v".into(),
+                "0:v:0".into(),
             ];
             remux_args.extend(audio_map);
 
@@ -1533,6 +1555,9 @@ async fn handle_post_encode(
                 validate_encoded_output(&queue[idx].probe, output_str, tone_mapped, sink).await;
             let validation = match validation {
                 Err(reason) => Err(reason),
+                Ok(()) if source_damaged && (is_replace_mode || settings.delete_source) => {
+                    Err("Parts of the source could not be decoded, so it is kept instead of replaced or deleted".to_string())
+                }
                 Ok(()) => {
                     // Derive copy expectations from the same mapping policy as
                     // FFmpeg, including skipped unknown codecs and capped audio.
@@ -1563,6 +1588,7 @@ async fn handle_post_encode(
                         queue[idx].probe.subtitle_stream_count as usize,
                         ext != "mp4",
                         queue[idx].probe.video_fps,
+                        settings.output_mode == "replace" || settings.delete_source,
                         sink,
                     )
                     .await
@@ -1845,31 +1871,6 @@ async fn encode_single_file(
         sink.log("  HDR → SDR: tonemapping with Hable curve");
     }
 
-    // Replace mode bypasses the prompt only for the source itself. A sibling
-    // file with a different extension is an existing output and needs consent.
-    if !output_transaction.replaces_source()
-        && output_file.exists()
-        && !batch_control.overwrite_always()
-    {
-        let response = batch_control.overwrite_prompt(&final_output_str);
-        match response.as_str() {
-            "no" | "skip" => {
-                sink.log("  Skipped (output exists)");
-                write_log(log_writer, "  Skipped (output exists)");
-                queue[idx].status = QueueItemStatus::Skipped;
-                sink.queue_item_updated(idx, "Skipped");
-                return EncodeFileResult::Skipped;
-            }
-            "always" => {
-                batch_control.set_overwrite_always();
-            }
-            "cancel" => {
-                return EncodeFileResult::CancelledAll;
-            }
-            _ => {} // "yes" - proceed
-        }
-    }
-
     // Correct stale queue bitrate estimates using file size, without writing
     // source tags. Explicit Repair remains available separately.
     let mut item_video_bitrate_mbps = item_video_bitrate_mbps;
@@ -1926,6 +1927,41 @@ async fn encode_single_file(
             crf_val: settings.crf_val,
         },
     );
+    // Say so now, rather than failing inside FFmpeg with "Unknown encoder".
+    if !matches!(decision, EncodeDecision::Copy)
+        && resolved.encoder_name == "libsvtav1"
+        && !detected_encoders.iter().any(|e| e.name == "libsvtav1")
+    {
+        sink.log("  ERROR: This FFmpeg has no AV1 software encoder (libsvtav1). Source retained.");
+        queue[idx].status = QueueItemStatus::Failed;
+        sink.queue_item_updated(idx, "Failed");
+        return EncodeFileResult::Failed;
+    }
+
+    // Replace mode bypasses the prompt only for the source itself. A sibling
+    // file with a different extension is an existing output and needs consent.
+    if !output_transaction.replaces_source()
+        && output_file.exists()
+        && !batch_control.overwrite_always()
+    {
+        let response = batch_control.overwrite_prompt(&final_output_str);
+        match response.as_str() {
+            "no" | "skip" => {
+                sink.log("  Skipped (output exists)");
+                write_log(log_writer, "  Skipped (output exists)");
+                queue[idx].status = QueueItemStatus::Skipped;
+                sink.queue_item_updated(idx, "Skipped");
+                return EncodeFileResult::Skipped;
+            }
+            "always" => {
+                batch_control.set_overwrite_always();
+            }
+            "cancel" => {
+                return EncodeFileResult::CancelledAll;
+            }
+            _ => {} // "yes" - proceed
+        }
+    }
 
     if !matches!(decision, EncodeDecision::Copy) && !is_image_source {
         let invalid = source_format.preservation_error(
@@ -2285,13 +2321,20 @@ async fn encode_single_file(
     let mut final_frame_count: Option<u64>;
 
     // ── Animated WebP: dedicated decode + encode pipeline ──
+    let source_damaged = std::sync::atomic::AtomicBool::new(false);
+    let ten_bit_output = !matches!(decision, EncodeDecision::Copy)
+        && source_format.bit_depth == 10
+        && tonemap_filter.is_none();
+    let render_device =
+        crate::ten_bit::render_device(detected_encoders, file_encoder, ten_bit_output, sink).await;
+
     if is_animated_webp {
         sink.log("  Animated WebP: using RIFF decode pipeline");
         let webp_result = crate::webp_decode::transcode_animated_webp_with_device(
             &item_full_path,
             &output_str,
             &video_args,
-            encoder_render_device(detected_encoders, file_encoder),
+            render_device.as_deref(),
             settings.threads,
             settings.low_priority,
             sink,
@@ -2371,7 +2414,7 @@ async fn encode_single_file(
                 input_path: &item_full_path,
                 output_path: &output_str,
                 video_args: &video_arg_refs,
-                render_device: encoder_render_device(detected_encoders, file_encoder),
+                render_device: render_device.as_deref(),
                 hardware_decode,
                 source_format: Some(source_format),
                 pix_fmt: file_pix_fmt,
@@ -2392,7 +2435,7 @@ async fn encode_single_file(
                 input_path: &item_full_path,
                 output_path: &output_str,
                 video_args: &video_arg_refs,
-                render_device: encoder_render_device(detected_encoders, file_encoder),
+                render_device: render_device.as_deref(),
                 hardware_decode: false,
                 source_format: Some(source_format),
                 pix_fmt: if file_encoder.starts_with("lib") && tonemap_filter.is_none() {
@@ -2425,6 +2468,7 @@ async fn encode_single_file(
             stderr_label: &item_file_name,
             sink,
             batch_control,
+            damaged: &source_damaged,
         };
 
         // Spawn ffmpeg - optionally as a two-pass encode.
@@ -2771,6 +2815,7 @@ async fn encode_single_file(
         metadata_temp_parent,
         settings,
         &resolved.audio_strategy,
+        source_damaged.load(std::sync::atomic::Ordering::Relaxed),
         log_writer,
         write_log,
         sink,
@@ -2970,6 +3015,7 @@ pub async fn run_encode_loop(
 
     // Declared outside the loop so cleanup runs even if `break 'outer` exits early.
     let mut wave_staging_contexts: Vec<(usize, StagingContext, String)> = Vec::new();
+    let mut source_stamps = std::collections::HashMap::new();
     // Only these unique directories belong to this batch. Remove empty ones
     // at exit; never recursively remove completed/recovery outputs.
     let mut owned_staging_dirs = Vec::new();
@@ -3024,6 +3070,9 @@ pub async fn run_encode_loop(
                 let original_path = queue[idx].full_path.clone();
                 let input_dir = staging_dir.join(idx.to_string());
                 owned_staging_dirs.push(input_dir.clone());
+                if let Some(stamp) = SourceStamp::read(std::path::Path::new(&original_path)) {
+                    source_stamps.insert(idx, stamp);
+                }
                 if let Some(ctx) = StagingContext::stage_file(
                     std::path::Path::new(&queue[idx].full_path),
                     &input_dir,
@@ -3166,6 +3215,15 @@ pub async fn run_encode_loop(
                 None
             };
 
+            // A staged encode can only delete its local copy, so keep the real
+            // source's path in case it has to be removed or replaced afterwards.
+            let staged_source = original.map(str::to_string);
+            let source_unchanged = |path: &str| {
+                source_stamps
+                    .get(&idx)
+                    .is_some_and(|stamp: &SourceStamp| stamp.unchanged(std::path::Path::new(path)))
+            };
+
             let result = encode_single_file(
                 idx,
                 queue,
@@ -3194,15 +3252,29 @@ pub async fn run_encode_loop(
                             inner: sink,
                             control: batch_control,
                         };
-                        match crate::remote_delivery::deliver(
-                            &mut delivery,
-                            &local_output,
-                            &delivery_sink,
-                        )
-                        .await
-                        {
+                        // A source replaced on the share after it was copied is
+                        // never overwritten or deleted.
+                        let destructive =
+                            settings.output_mode == "replace" || settings.delete_source;
+                        let stale = destructive
+                            && staged_source
+                                .as_ref()
+                                .is_some_and(|path| !source_unchanged(path));
+                        let delivered = if stale && delivery.replaces_source() {
+                            Err("Source changed after it was copied".to_string())
+                        } else {
+                            crate::remote_delivery::deliver(
+                                &mut delivery,
+                                &local_output,
+                                &delivery_sink,
+                            )
+                            .await
+                        };
+                        match delivered {
                             Ok(()) => {
-                                if settings.output_mode == "replace" || settings.delete_source {
+                                if stale {
+                                    sink.log("  WARNING: Source retained: it changed after it was copied");
+                                } else if destructive {
                                     if let Err(reason) = delivery.remove_source() {
                                         sink.log(&format!("  WARNING: {reason}"));
                                     }
@@ -3228,6 +3300,18 @@ pub async fn run_encode_loop(
                             }
                         }
                     } else {
+                        if settings.delete_source {
+                            if let Some(path) = &staged_source {
+                                let removed = if source_unchanged(path) {
+                                    std::fs::remove_file(path).map_err(|e| e.to_string())
+                                } else {
+                                    Err("it changed after it was copied".into())
+                                };
+                                if let Err(reason) = removed {
+                                    sink.log(&format!("  WARNING: Source retained: {reason}"));
+                                }
+                            }
+                        }
                         queue[idx].status = QueueItemStatus::Done;
                         sink.queue_item_updated(idx, "Done");
                         done_count += 1;
@@ -3493,6 +3577,8 @@ struct FfmpegRunContext<'a> {
     stderr_label: &'a str,
     sink: &'a dyn EventSink,
     batch_control: &'a dyn BatchControl,
+    /// Receives the latest run's decode-error state.
+    damaged: &'a std::sync::atomic::AtomicBool,
 }
 
 /// Spawn ffmpeg with the given args, stream stderr for progress, handle
@@ -3629,6 +3715,10 @@ async fn run_ffmpeg_with_progress(
     }
 
     let final_frames = progress.frames();
+    ctx.damaged.store(
+        progress.damaged.load(std::sync::atomic::Ordering::Relaxed),
+        std::sync::atomic::Ordering::Relaxed,
+    );
 
     ctx.sink.log(&format!(
         "  PERF FFmpeg video encoding: {:.3}s",
@@ -3831,6 +3921,7 @@ pub async fn probe_crf_viability(
             stderr_label: &probe_label,
             sink,
             batch_control,
+            damaged: &Default::default(),
         };
         let result = run_ffmpeg_with_progress(
             &args,
@@ -4477,6 +4568,8 @@ pub struct FfmpegProgress {
     pub progress_secs: Arc<std::sync::atomic::AtomicU64>,
     pub frame_count: Arc<std::sync::atomic::AtomicU64>,
     pub diagnostics: Arc<std::sync::Mutex<std::collections::VecDeque<u8>>>,
+    /// Set when FFmpeg reports that part of its input could not be decoded.
+    pub damaged: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for FfmpegProgress {
@@ -4491,6 +4584,7 @@ impl FfmpegProgress {
             progress_secs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             frame_count: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             diagnostics: Arc::default(),
+            damaged: Arc::default(),
         }
     }
 
@@ -4631,6 +4725,7 @@ pub fn spawn_stderr_reader(
     let progress_secs = Arc::clone(&progress.progress_secs);
     let frames = Arc::clone(&progress.frame_count);
     let diagnostics = Arc::clone(&progress.diagnostics);
+    let damaged = Arc::clone(&progress.damaged);
     let label = label.to_owned();
 
     std::thread::spawn(move || {
@@ -4670,6 +4765,9 @@ pub fn spawn_stderr_reader(
                     for &byte in &buf[..n] {
                         if byte == b'\r' || byte == b'\n' {
                             if !line_buf.is_empty() {
+                                if crate::damage::is_decode_error(&line_buf) {
+                                    damaged.store(true, std::sync::atomic::Ordering::Relaxed);
+                                }
                                 if let Some(pos) = line_buf.windows(5).position(|w| w == b"time=") {
                                     let start = pos + 5;
                                     let end = line_buf[start..]
@@ -6647,7 +6745,7 @@ mod tests {
         assert_eq!(resolved.encoder_name, "hevc_vaapi");
         for encoder in &encoders {
             let device = encoder_render_device(&encoders, &encoder.name);
-            let probe = test_encode_args(&encoder.name, device, "probe.mp4");
+            let probe = test_encode_args(&encoder.name, device, "probe.mp4", false);
             for pix_fmt in ["nv12", "p010le"] {
                 let args = device_test_args(&encoder.name, device, pix_fmt);
                 if is_qsv_encoder(&encoder.name) {
@@ -6707,7 +6805,7 @@ mod tests {
 
     #[test]
     fn detection_uses_hd_frames_above_amd_minimum_width() {
-        let args = test_encode_args("hevc_nvenc", None, "probe.mp4");
+        let args = test_encode_args("hevc_nvenc", None, "probe.mp4", false);
         let source = &args[args.iter().position(|a| a == "-i").unwrap() + 1];
         let size = source
             .split(':')

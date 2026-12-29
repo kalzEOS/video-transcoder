@@ -128,7 +128,18 @@ impl TrackInfo {
             return Err("Subtitle or attachment streams changed unexpectedly".into());
         }
         for (index, (source, output)) in self.subtitles.iter().zip(&output.subtitles).enumerate() {
-            let expected = source.muxed_disposition(mp4);
+            let mut expected = source.muxed_disposition(mp4);
+            // The MP4 muxer enables the first subtitle track when none is default.
+            if mp4
+                && index == 0
+                && output.disposition.contains_key("default")
+                && !self
+                    .subtitles
+                    .iter()
+                    .any(|s| s.disposition.contains_key("default"))
+            {
+                expected.insert("default".into(), 1);
+            }
             if expected != output.disposition {
                 return Err(format!("Subtitle dispositions changed unexpectedly for track {}: expected {:?}, found {:?}", index + 1, expected, output.disposition));
             }
@@ -267,6 +278,19 @@ mod tests {
             .output_args("mp4", 0)
             .unwrap_err()
             .contains("hdmv_pgs_subtitle"));
+    }
+    #[test]
+    fn mp4_may_enable_only_the_first_track_when_none_is_default() {
+        let track = serde_json::json!({"codec_type":"subtitle","codec_name":"subrip"});
+        let source = TrackInfo::from_streams(&[track.clone(), track]);
+        for (index, accepted) in [(0, true), (1, false)] {
+            let mut output = source.clone();
+            output.subtitles[index]
+                .disposition
+                .insert("default".into(), 1);
+            assert_eq!(source.verify(&output, true).is_ok(), accepted);
+            assert!(source.verify(&output, false).is_err());
+        }
     }
     #[test]
     fn unset_default_stays_unset_and_mov_text_can_be_muxed_into_mkv() {

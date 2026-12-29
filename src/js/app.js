@@ -54,6 +54,9 @@
     const chkPrecision    = $('#chk-precision');
     const chkHardwareDecoding = $('#chk-hardware-decoding');
     const hdrModeNote = $('#hdr-mode-note');
+    const compatHdr = createCompatHdrMemory();
+    const destructiveGate = createDestructiveGate();
+    let av1BeforeCompat = false; // Restored when Compatibility is switched off.
     const numThreads      = $('#num-threads');
     const chkLowPriority  = $('#chk-low-priority');
     const selTheme        = $('#sel-theme');
@@ -195,15 +198,17 @@
         // Preserve the user's previous explicit choice when migrating the
         // two-checkbox configuration. New installations default to Auto.
         selHdrMode.value = cfg.hdrMode || (cfg.preserveHdr10plus ? 'hdr10plus'
-          : cfg.preserveHdr === false ? 'sdr' : cfg.preserveHdr === true ? 'hdr10' : 'auto');
+          : cfg.preserveHdr === false ? 'sdr' : 'auto');
         chkPrecision.checked = cfg.precisionMode || false;
         chkHardwareDecoding.checked = cfg.hardwareDecoding || false;
 		chkPreserveAv1.checked = cfg.preserveAv1 || false;
         chkCompat.checked = cfg.compatibilityMode || false;
-        // Enforce mutual exclusion on load (compat wins if both are saved)
+        // Compat wins on load; a saved AV1 choice returns when it is turned off.
         if (chkCompat.checked) {
+          av1BeforeCompat = chkPreserveAv1.checked;
           chkPreserveAv1.checked = false;
-          selHdrMode.value = 'sdr';
+          // The earlier choice is not saved, so fall back to Auto.
+          selHdrMode.value = compatHdr.apply('auto', true);
         }
         updateHdrModeNote();
         numThreads.value = cfg.threads ?? 0;
@@ -272,7 +277,7 @@
               hardwareDecoding: chkHardwareDecoding.checked,
               preserveHdr10plus: selHdrMode.value === 'hdr10plus',
 			  compatibilityMode: chkCompat.checked,
-              preserveAv1: chkPreserveAv1.checked,
+              preserveAv1: chkCompat.checked ? av1BeforeCompat : chkPreserveAv1.checked,
               threads: parseInt(numThreads.value, 10) || 0,
               lowPriority: chkLowPriority.checked,
               logDrawerOpen: bottomPanelBody.classList.contains('open'),
@@ -1499,6 +1504,7 @@
       chkPreserveAv1.addEventListener('change', () => {
         if (chkPreserveAv1.checked) {
           chkCompat.checked = false;
+          selHdrMode.value = compatHdr.apply(selHdrMode.value, false);
         }
         updateEncoderSummary();
         updateHdrModeNote();
@@ -1510,9 +1516,12 @@
 
       chkCompat.addEventListener('change', () => {
         if (chkCompat.checked) {
+          av1BeforeCompat = chkPreserveAv1.checked;
           chkPreserveAv1.checked = false;
-          selHdrMode.value = 'sdr';
+        } else {
+          chkPreserveAv1.checked = av1BeforeCompat;
         }
+        selHdrMode.value = compatHdr.apply(selHdrMode.value, chkCompat.checked);
         updateHdrModeNote();
         updateBatchButtons();
         updateEncoderSummary();
@@ -1550,7 +1559,12 @@
       });
 
       selHdrMode.addEventListener('change', () => {
-        if (selHdrMode.value !== 'sdr') chkCompat.checked = false;
+        if (selHdrMode.value !== 'sdr') {
+          if (chkCompat.checked) chkPreserveAv1.checked = av1BeforeCompat;
+          chkCompat.checked = false;
+          compatHdr.forget();
+          updateRcModeVisibility();
+        }
         updateHdrModeNote();
         updateBatchButtons();
         updateEncoderSummary();
@@ -1727,9 +1741,11 @@
         numQpI.value = p.qpI;
         numQpP.value = p.qpP;
         setPeakMultiplier(p.peak);
+        // Presets decide AV1; remember it only when one turns Compatibility on.
+        if (!chkCompat.checked) av1BeforeCompat = p.compat && chkPreserveAv1.checked;
         chkCompat.checked = p.compat;
         chkPreserveAv1.checked = p.av1;
-        selHdrMode.value = profileHdrSelection(selHdrMode.value, p.compat);
+        selHdrMode.value = compatHdr.apply(selHdrMode.value, p.compat);
         updateHdrModeNote();
         updateBatchButtons();
         chkPrecision.checked = false;
@@ -2334,7 +2350,7 @@
     //  BOTTOM BAR BUTTONS (§12)
     // ═══════════════════════════════════════════════════════════════
     function setupBottomButtons() {
-      btnStart.addEventListener('click', startBatch);
+      btnStart.addEventListener('click', () => startBatch());
       btnCancelCur.addEventListener('click', () => invoke('cancel_current'));
       btnCancelAll.addEventListener('click', () => { batchWasCancelled = true; invoke('cancel_all'); });
       btnPause.addEventListener('click', togglePause);
@@ -2407,11 +2423,13 @@
     }
 
     // ── Start batch (§10.1) ──
-    async function startBatch(skipDeleteConfirm = false, skipPreflight = false) {
-      if (chkDeleteSource.checked && !skipDeleteConfirm) {
-        const confirmed = await showDeleteConfirm();
-        if (!confirmed) return;
-      }
+    async function startBatch(autoContinue = false, skipPreflight = false) {
+      const allowed = await destructiveGate({
+        deleteSource: chkDeleteSource.checked,
+        replaceSource: getOutputMode() === 'replace',
+        autoContinue,
+      }, showDeleteConfirm);
+      if (!allowed) return;
 
       // Pre-flight DV/HDR10+ check
       if (!skipPreflight) {
@@ -2669,9 +2687,11 @@
     }
 
     // ── Delete-source confirmation (returns promise) ──
-    function showDeleteConfirm() {
+    function showDeleteConfirm(warning) {
       return new Promise((resolve) => {
         const modal = $('#modal-delete-confirm');
+        $('#modal-delete-title').textContent = warning.title;
+        modal.querySelector('.modal-body').textContent = warning.body;
         modal.classList.add('visible');
         trapFocusInModal(modal);
         const yesBtn = $('#dc-yes');
@@ -2686,6 +2706,8 @@
         function onNo()  { cleanup(); resolve(false); }
         yesBtn.addEventListener('click', onYes);
         noBtn.addEventListener('click', onNo);
+        // A stray Enter must not confirm.
+        noBtn.focus();
       });
     }
 

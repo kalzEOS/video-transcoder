@@ -1,6 +1,19 @@
 // Quality presets change encoding quality; only Compatibility mode changes HDR.
-function profileHdrSelection(mode, compatibilityMode) {
-  return compatibilityMode ? 'sdr' : mode;
+// Compatibility mode forces SDR; remember the choice so turning it off restores it.
+function createCompatHdrMemory() {
+  let previous = null;
+  return {
+    apply(mode, compatibilityMode) {
+      if (compatibilityMode) {
+        previous ??= mode;
+        return 'sdr';
+      }
+      const restored = previous ?? mode;
+      previous = null;
+      return restored;
+    },
+    forget() { previous = null; }
+  };
 }
 
 function hdrModeAvailability(items, compatibilityMode) {
@@ -19,4 +32,4 @@ function hdrModeAvailability(items, compatibilityMode) {
   return { hdr10Reason, hdr10plusReason };
 }
 
-if (typeof module !== 'undefined') module.exports = { profileHdrSelection, hdrModeAvailability };
+if (typeof module !== 'undefined') module.exports = { createCompatHdrMemory, hdrModeAvailability };

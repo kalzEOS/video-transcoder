@@ -409,7 +409,16 @@ mod tests {
         let unmanaged = root.path().join(".histv-job-unrelated");
         fs::create_dir(&unmanaged).unwrap();
         fs::write(unmanaged.join("important.txt"), b"unrelated").unwrap();
-        fs::copy(job.path().join(MARKER), unmanaged.join(MARKER)).unwrap();
+        let lookalike = Owner {
+            magic: MAGIC.into(),
+            workspace: unmanaged.canonicalize().unwrap(),
+            token: ".histv-job-unrelated".into(),
+        };
+        fs::write(
+            unmanaged.join(MARKER),
+            serde_json::to_vec(&lookalike).unwrap(),
+        )
+        .unwrap();
         assert_eq!(cleanup_abandoned(root.path()).unwrap(), 0);
         assert!(job.path().is_dir());
         assert_eq!(

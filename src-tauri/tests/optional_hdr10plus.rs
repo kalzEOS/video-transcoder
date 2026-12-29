@@ -89,6 +89,7 @@ async fn sparse_subtitles_keep_hdr10plus_mkv_audio_interleaved() {
         "-x265-params", "pools=2:frame-threads=2:bframes=3:repeat-headers=1:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,1):max-cll=1000,400",
         "-c:a", "eac3", "-b:a", "768k", "-c:s", "srt",
         "-metadata:s:a:0", "language=eng", "-metadata:s:s:0", "language=spa",
+        "-metadata:s:v:0", "language=fre", "-metadata:s:v:0", "title=Main Feature",
     ]).args(["-disposition:s:0", "forced", "-attach"]).arg(&attachment)
         .args(["-metadata:s:t:0", "mimetype=application/x-truetype-font"]).arg(&source));
     let inspect = |path: &Path| -> serde_json::Value {
@@ -269,13 +270,20 @@ async fn sparse_subtitles_keep_hdr10plus_mkv_audio_interleaved() {
                 })
                 .collect()
         };
-        assert_eq!(
-            timeline(&original),
-            timeline(&actual),
-            "Stream {stream} timing changed"
-        );
+        let (mut before, mut after) = (timeline(&original), timeline(&actual));
+        // An FFmpeg stream copy rounds a trimmed final audio packet up to a
+        // whole frame. The audio itself is compared packet by packet above.
+        if stream == 1 {
+            for packets in [&mut before, &mut after] {
+                packets.last_mut().expect("No audio packets").2.clear();
+            }
+        }
+        assert_eq!(before, after, "Stream {stream} timing changed");
     }
-    assert_eq!(actual["streams"][0]["pix_fmt"], "yuv420p10le");
+    let video = &actual["streams"][0];
+    assert_eq!(video["tags"]["language"], "fre", "{}", video["tags"]);
+    assert_eq!(video["tags"]["title"], "Main Feature", "{}", video["tags"]);
+    assert_eq!(video["pix_fmt"], "yuv420p10le");
     for field in ["color_primaries", "color_transfer", "color_space"] {
         assert_eq!(original["streams"][0][field], actual["streams"][0][field]);
     }
