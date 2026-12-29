@@ -473,6 +473,7 @@ async fn final_validation_failure_keeps_completed_encode_after_transaction_drop(
         root.path(),
         &settings(root.path()),
         &AudioStrategy::CopyAll,
+        false,
         &mut None,
         &|_, _| {},
         &sink,
@@ -533,6 +534,7 @@ async fn completed_attempt_with_missing_static_hdr_does_not_retry() {
     };
     let sink = crate::test_helpers::RecordingSink::new();
     let ctx = FfmpegRunContext {
+        damaged: &Default::default(),
         low_priority: false,
         temp_dir: Some(root.path()),
         stderr_log: None,
@@ -578,6 +580,7 @@ async fn completed_attempt_with_missing_static_hdr_does_not_retry() {
             root.path(),
             &settings(root.path()),
             &AudioStrategy::CopyAll,
+            false,
             &mut None,
             &|_, _| {},
             &sink,
@@ -1148,6 +1151,7 @@ async fn custom_hdr10plus_workspace_preserves_transaction_tracks_and_source() {
         3,
         false,
         24.0,
+        false,
         &NoopSink,
     )
     .await

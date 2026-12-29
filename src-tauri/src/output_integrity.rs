@@ -93,8 +93,8 @@ impl Scan {
     }
 }
 
-/// `strict` is for our own output. Sources that FFmpeg can still encode often
-/// have decoder messages or timestamp jumps, so those do not reject them.
+/// `strict` is for our own output, and for sources about to be replaced or
+/// deleted. Otherwise a source's messages and timestamp jumps are tolerated.
 async fn scan(path: &str, fps: f64, strict: bool, sink: &dyn EventSink) -> Result<Scan, String> {
     let mut child = crate::ffmpeg::ffprobe_command()
         .kill_on_drop(true)
@@ -211,6 +211,9 @@ pub async fn validate(
     subtitles: usize,
     copy_subtitles: bool,
     fps: f64,
+    // Set when the source will be deleted or replaced: then any sign of damage
+    // rejects the job, so the original survives.
+    strict_source: bool,
     sink: &dyn EventSink,
 ) -> Result<(), String> {
     sink.processing_stage(
@@ -218,7 +221,13 @@ pub async fn validate(
         "Checking complete video, audio and subtitle timelines...",
         None,
     );
-    let source = scan(source, fps, false, sink).await?;
+    let source = scan(source, fps, strict_source, sink)
+        .await
+        .map_err(|error| {
+            format!(
+                "Problem in the source file, so it is kept instead of replaced or deleted: {error}"
+            )
+        })?;
     let output = scan(output, fps, true, sink).await?;
     compare(&source, &output, audio, subtitles, copy_subtitles, fps)
 }
@@ -377,6 +386,7 @@ mod tests {
             0,
             true,
             24.0,
+            false,
             &sink
         )
         .await
@@ -388,6 +398,7 @@ mod tests {
             0,
             true,
             24.0,
+            false,
             &sink
         )
         .await

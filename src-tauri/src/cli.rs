@@ -190,7 +190,7 @@ pub struct CliArgs {
     pub local_tmp: Option<PathBuf>,
 
     /// Pause encoding when output partition exceeds this usage percentage.
-    /// Implies --delete-source. Use "off" to disable.
+    /// Add --delete-source if encoded sources should be removed. Use "off" to disable.
     #[arg(long = "disk-limit", default_value = "off", value_name = "PCT")]
     pub disk_limit: String,
 

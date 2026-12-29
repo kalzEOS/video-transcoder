@@ -810,11 +810,8 @@ fn run_batch(
     }
 
     // Disk-aware mode
-    let mut delete_source = args.delete_source;
-    if args.disk_limit != "off" && !args.disk_limit.is_empty() && !delete_source {
-        sink.log("--disk-limit implies --delete-source. Enabling for this batch.");
-        delete_source = true;
-    }
+    // Sources are only ever deleted when asked for; no other option implies it.
+    let delete_source = args.delete_source;
 
     // Staging directory
     let staging_dir = video_transcoder_lib::staging::resolve_staging_dir(args.local_tmp.as_deref());

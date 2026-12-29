@@ -55,6 +55,7 @@
     const chkHardwareDecoding = $('#chk-hardware-decoding');
     const hdrModeNote = $('#hdr-mode-note');
     const compatHdr = createCompatHdrMemory();
+    const destructiveGate = createDestructiveGate();
     let av1BeforeCompat = false; // Restored when Compatibility is switched off.
     const numThreads      = $('#num-threads');
     const chkLowPriority  = $('#chk-low-priority');
@@ -1561,6 +1562,7 @@
           if (chkCompat.checked) chkPreserveAv1.checked = av1BeforeCompat;
           chkCompat.checked = false;
           compatHdr.forget();
+          updateRcModeVisibility();
         }
         updateHdrModeNote();
         updateBatchButtons();
@@ -2347,7 +2349,7 @@
     //  BOTTOM BAR BUTTONS (§12)
     // ═══════════════════════════════════════════════════════════════
     function setupBottomButtons() {
-      btnStart.addEventListener('click', startBatch);
+      btnStart.addEventListener('click', () => startBatch());
       btnCancelCur.addEventListener('click', () => invoke('cancel_current'));
       btnCancelAll.addEventListener('click', () => { batchWasCancelled = true; invoke('cancel_all'); });
       btnPause.addEventListener('click', togglePause);
@@ -2420,11 +2422,13 @@
     }
 
     // ── Start batch (§10.1) ──
-    async function startBatch(skipDeleteConfirm = false, skipPreflight = false) {
-      if (chkDeleteSource.checked && !skipDeleteConfirm) {
-        const confirmed = await showDeleteConfirm();
-        if (!confirmed) return;
-      }
+    async function startBatch(autoContinue = false, skipPreflight = false) {
+      const allowed = await destructiveGate({
+        deleteSource: chkDeleteSource.checked,
+        replaceSource: getOutputMode() === 'replace',
+        autoContinue,
+      }, showDeleteConfirm);
+      if (!allowed) return;
 
       // Pre-flight DV/HDR10+ check
       if (!skipPreflight) {
@@ -2682,9 +2686,11 @@
     }
 
     // ── Delete-source confirmation (returns promise) ──
-    function showDeleteConfirm() {
+    function showDeleteConfirm(warning) {
       return new Promise((resolve) => {
         const modal = $('#modal-delete-confirm');
+        $('#modal-delete-title').textContent = warning.title;
+        modal.querySelector('.modal-body').textContent = warning.body;
         modal.classList.add('visible');
         trapFocusInModal(modal);
         const yesBtn = $('#dc-yes');
@@ -2699,6 +2705,8 @@
         function onNo()  { cleanup(); resolve(false); }
         yesBtn.addEventListener('click', onYes);
         noBtn.addEventListener('click', onNo);
+        // A stray Enter must not confirm.
+        noBtn.focus();
       });
     }
 

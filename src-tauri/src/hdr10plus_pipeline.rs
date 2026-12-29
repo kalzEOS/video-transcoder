@@ -356,7 +356,7 @@ pub async fn inject_hdr10plus(
         "-map_chapters",
         "1",
         "-disposition:v:0",
-        &video_disposition(&stream_json),
+        &crate::video_tags::disposition(&stream_json),
         "-c",
         "copy",
         "-strict",
@@ -375,7 +375,7 @@ pub async fn inject_hdr10plus(
         remux.args(["-max_interleave_delta", "0"]);
     }
     remux.args(track_args);
-    remux.args(video_tag_args(&stream_json));
+    remux.args(crate::video_tags::tag_args(&stream_json));
     let child = remux
         .arg(output_path)
         .stdout(std::process::Stdio::null())
@@ -404,43 +404,6 @@ pub async fn inject_hdr10plus(
         success: true,
         message: format!("HDR10+ preserved ({} frames)", sei_index),
     })
-}
-
-/// GPAC's MP4 carries its own handler name and none of the track's tags. Set
-/// them explicitly: `-map_metadata:s` would stop FFmpeg copying other tracks'.
-fn video_tag_args(probe: &serde_json::Value) -> Vec<String> {
-    let video = probe["streams"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|s| s["codec_type"] == "video");
-    ["language", "title", "handler_name"]
-        .into_iter()
-        .flat_map(|key| {
-            // An empty value removes the tag.
-            let value = video.and_then(|s| s["tags"][key].as_str()).unwrap_or("");
-            ["-metadata:s:v:0".to_string(), format!("{key}={value}")]
-        })
-        .collect()
-}
-
-fn video_disposition(probe: &serde_json::Value) -> String {
-    let flags: Vec<_> = probe["streams"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|s| s["codec_type"] == "video")
-        .and_then(|s| s["disposition"].as_object())
-        .into_iter()
-        .flatten()
-        .filter(|(_, v)| v.as_u64() == Some(1))
-        .map(|(k, _)| k.as_str())
-        .collect();
-    if flags.is_empty() {
-        "0".into()
-    } else {
-        flags.join("+")
-    }
 }
 
 /// Runtime lookup occurs only for explicitly requested metadata preservation.

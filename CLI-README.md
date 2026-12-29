@@ -173,7 +173,7 @@ The dry-run table shows each file's source size, estimated output size, resoluti
 | `--fallback <POLICY>` | `ask` | If GPU encoding fails: `ask`, `yes` (auto-retry with software), `no` |
 | `--remote <POLICY>` | `auto` | Network files: `auto` (copy locally if needed), `always`, `never` |
 | `--local-tmp <DIR>` | system temp | Where to put local copies of network files |
-| `--disk-limit <PCT>` | `off` | Pause when disk usage hits this % (50-99). Turns on `--delete-source`. |
+| `--disk-limit <PCT>` | `off` | Pause when disk usage hits this % (50-99). Never deletes anything by itself. |
 | `--disk-resume <PCT>` | baseline | Resume when disk drops below this % |
 | `--post-command <CMD>` | | Run a command when the batch finishes |
 | `--save-log` | | Save a log file to the output folder |
@@ -287,7 +287,7 @@ histv-cli --overwrite skip --fallback yes --log-level quiet /path/to/videos/
 
 ## Disk space monitoring
 
-`--disk-limit` pauses encoding when your output drive gets too full, and resumes when space frees up. Automatically turns on `--delete-source` (otherwise the drive would never free up).
+`--disk-limit` pauses encoding when your output drive gets too full, and resumes when space frees up. It never deletes anything by itself. Add `--delete-source` if you want originals removed after each encode, so space frees up on its own.
 
 ```bash
 histv-cli --disk-limit 90 /path/to/videos/
