@@ -52,6 +52,8 @@ jobs:
       target: x86_64-pc-windows-msvc
       label: windows
       bundles: ""
+      # The runner has no FFmpeg; tests run in windows-test.yml.
+      run_tests: false
       # On push, github.event.inputs is empty, so github.sha (the pushed commit)
       # is used. On dispatch, the ref input defaults to "revamp-rail"; github.sha
       # is only the fallback if the user clears it. Note: the reusable workflow
