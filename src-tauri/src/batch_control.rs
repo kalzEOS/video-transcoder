@@ -132,6 +132,10 @@ impl BatchControl for CliBatchControl {
         self.fallback_offered.store(true, Ordering::SeqCst);
     }
 
+    fn fallback_refused(&self) -> bool {
+        matches!(self.fallback_policy, FallbackPolicy::No)
+    }
+
     fn fallback_prompt(&self, filename: &str) -> String {
         // Check policy first
         match self.fallback_policy {

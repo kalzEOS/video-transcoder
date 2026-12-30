@@ -8,6 +8,7 @@ mod gpu;
 pub mod gpu_drawing;
 pub mod hdr10plus_pipeline;
 pub mod hevc_utils;
+mod hw_limits;
 mod keeps;
 pub mod metadata_order;
 pub mod mkv_tags;

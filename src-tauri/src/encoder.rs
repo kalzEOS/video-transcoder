@@ -2328,6 +2328,7 @@ async fn encode_single_file(
 
     let exit_code: i32;
     let mut final_frame_count: Option<u64>;
+    let size_rejected;
 
     // ── Animated WebP: dedicated decode + encode pipeline ──
     let source_damaged = std::sync::atomic::AtomicBool::new(false);
@@ -2597,6 +2598,7 @@ async fn encode_single_file(
                 }
                 Ok(r) => {
                     exit_code = r.exit_code;
+                    size_rejected = r.size_rejected;
                     final_frame_count = Some(r.frame_count);
                 }
                 Err(e) => {
@@ -2642,6 +2644,7 @@ async fn encode_single_file(
                 }
                 Ok(r) => {
                     exit_code = r.exit_code;
+                    size_rejected = r.size_rejected;
                     final_frame_count = Some(r.frame_count);
                 }
                 Err(e) => {
@@ -2660,11 +2663,30 @@ async fn encode_single_file(
             && proc_duration.as_secs() < 30
             && !matches!(decision, EncodeDecision::Copy)
             && *file_encoder != sw_fallback
-            && !batch_control.hw_fallback_offered()
+            && (size_rejected || !batch_control.hw_fallback_offered())
         {
-            batch_control.set_hw_fallback_offered();
-            sink.log(&format!("  HW encoder failed for {}", item_file_name));
-            let response = batch_control.fallback_prompt(&item_file_name);
+            // A picture too small for the card is not worth asking about, and
+            // does not use up the one question a real failure gets.
+            if size_rejected && batch_control.fallback_refused() {
+                let message =
+                    "  ERROR: Too small for the graphics card, and software encoding is turned off";
+                sink.log(message);
+                write_log(log_writer, message);
+                let _ = std::fs::remove_file(temp_output_file);
+                queue[idx].status = QueueItemStatus::Failed;
+                sink.queue_item_updated(idx, "Failed");
+                return EncodeFileResult::Failed;
+            }
+            let response = if size_rejected {
+                let message = "  Too small for the graphics card: using the processor instead";
+                sink.log(message);
+                write_log(log_writer, message);
+                "yes".into()
+            } else {
+                batch_control.set_hw_fallback_offered();
+                sink.log(&format!("  HW encoder failed for {}", item_file_name));
+                batch_control.fallback_prompt(&item_file_name)
+            };
 
             if response == "yes" {
                 sink.log(&format!(
@@ -2756,13 +2778,18 @@ async fn encode_single_file(
                         return EncodeFileResult::CancelledCurrent;
                     }
                     Ok(r) if r.exit_code != 0 => {
-                        sink.log("  ERROR: Software encoder also failed - stopping batch");
+                        sink.log("  ERROR: Software encoder also failed");
                         write_log(log_writer, "  ERROR: Software encoder also failed");
                         if temp_output_file.exists() {
                             let _ = std::fs::remove_file(&temp_output_file);
                         }
                         queue[idx].status = QueueItemStatus::Failed;
                         sink.queue_item_updated(idx, "Failed");
+                        if size_rejected {
+                            return EncodeFileResult::Failed;
+                        }
+                        sink.log("  Stopping batch due to encoder failure");
+                        write_log(log_writer, "  Batch stopped (encoder failure)");
                         return EncodeFileResult::FailedStop;
                     }
                     Err(e) => {
@@ -2770,6 +2797,11 @@ async fn encode_single_file(
                         write_log(log_writer, &format!("  ERROR: Fallback launch failed: {e}"));
                         queue[idx].status = QueueItemStatus::Failed;
                         sink.queue_item_updated(idx, "Failed");
+                        if size_rejected {
+                            return EncodeFileResult::Failed;
+                        }
+                        sink.log("  Stopping batch due to encoder failure");
+                        write_log(log_writer, "  Batch stopped (encoder failure)");
                         return EncodeFileResult::FailedStop;
                     }
                     Ok(r) => {
@@ -3439,6 +3471,8 @@ struct FfmpegRunResult {
     was_cancelled_current: bool,
     was_cancelled_all: bool,
     frame_count: u64,
+    /// The graphics card refused the picture size.
+    size_rejected: bool,
 }
 
 async fn validate_encoded_output(
@@ -3720,11 +3754,13 @@ async fn run_ffmpeg_with_progress(
         let _ = handle.join();
     }
     let exit_code = exit_status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+    let mut size_rejected = false;
     if exit_code != 0
         && !ctx.batch_control.should_cancel_current()
         && !ctx.batch_control.should_cancel_all()
     {
         let tail = progress.stderr_tail();
+        size_rejected = crate::hw_limits::too_small(&tail);
         ctx.sink
             .log(&format!("  FFmpeg failed (exit {exit_code}):\n{tail}"));
         ctx.sink.ffmpeg_stderr(&tail);
@@ -3753,6 +3789,7 @@ async fn run_ffmpeg_with_progress(
         was_cancelled_current: ctx.batch_control.should_cancel_current(),
         was_cancelled_all: ctx.batch_control.should_cancel_all(),
         frame_count: final_frames,
+        size_rejected,
     })
 }
 
