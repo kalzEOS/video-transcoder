@@ -488,6 +488,23 @@
       </div>
     </div>
 
+    <!-- ═══ Modal: Why a file failed ═══ -->
+    <div class="modal-overlay" id="modal-failure" role="dialog" aria-modal="true" aria-labelledby="failure-title">
+      <div class="modal-box">
+        <div class="modal-title" id="failure-title"></div>
+        <div class="modal-body">
+          <p id="failure-message"></p>
+          <p id="failure-tip"></p>
+          <p id="failure-detail" class="failure-detail"></p>
+          <p>&#10003; The app did not change your original file.</p>
+        </div>
+        <div class="modal-buttons">
+          <button class="btn" id="failure-log">Show log</button>
+          <button class="btn btn-primary" id="failure-ok">OK</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ═══ Modal: Delete-source confirmation ═══ -->
     <div class="modal-overlay" id="modal-delete-confirm" role="dialog" aria-modal="true" aria-labelledby="modal-delete-title">
       <div class="modal-box">
@@ -571,6 +588,7 @@
 
   <script src="js/hdr-options.js"></script>
   <script src="js/destructive-confirm.js"></script>
+  <script src="js/failure-reasons.js"></script>
   <script src="js/custom-command.js"></script>
   <script src="js/queue-columns.js"></script>
   <script src="js/encoder-cache.js"></script>
