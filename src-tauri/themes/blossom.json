@@ -1,0 +1,11 @@
+{
+  "name": "Blossom",
+  "colors": {
+    "success": "#16803c",
+    "error": "#c62828",
+    "text": "#3A1426",
+    "surface": "#F8D7E5",
+    "background": "#FFF5F9",
+    "primary": "#D6336C"
+  }
+}

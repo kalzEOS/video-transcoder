@@ -10,11 +10,17 @@ fn main() {
     #[cfg(target_os = "linux")]
     {
         use std::env;
+        // "0" only when the user turned on "Smooth animations" in Settings.
+        let disable = if video_transcoder_lib::gpu_drawing::begin() {
+            "0"
+        } else {
+            "1"
+        };
         // Fixes EGL_BAD_PARAMETER and GBM buffer failures on AMD RDNA3+,
         // some Intel iGPUs, and NVIDIA with Wayland. Falls back to the
         // SHM renderer which is visually identical for a form-based UI.
         if env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-            env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+            env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", disable);
         }
         // Fixes blank/flickering windows on NVIDIA 545+ drivers with
         // Wayland explicit sync. Falls back to implicit sync.
@@ -26,7 +32,7 @@ fn main() {
         // the DMA-buf fix alone is not enough. CPU compositing is
         // imperceptible for a form-based UI.
         if env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
-            env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+            env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", disable);
         }
     }
 

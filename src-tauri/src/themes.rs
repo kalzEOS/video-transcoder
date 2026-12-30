@@ -30,22 +30,12 @@ pub fn scan_themes_folder(app: &AppHandle) -> Vec<Theme> {
     let dir = themes_dir(app);
     let mut themes = Vec::new();
 
-    if dir.exists() && dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().is_some_and(|e| e == "json") {
-                    if let Ok(contents) = fs::read_to_string(&path) {
-                        match serde_json::from_str::<Theme>(&contents) {
-                            Ok(theme) => themes.push(theme),
-                            Err(e) => {
-                                eprintln!("Malformed theme file {}: {e}", path.display());
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    upgrade_old_builtins(&dir);
+    read_themes(&dir, &mut themes);
+    // Installed packages keep the bundled themes apart from the program. Files
+    // beside the program come first, so a user's edited copy wins.
+    if let Ok(resources) = app.path().resource_dir() {
+        read_themes(&resources.join("themes"), &mut themes);
     }
 
     // Ensure we always have the built-in themes
@@ -79,7 +69,72 @@ pub fn scan_themes_folder(app: &AppHandle) -> Vec<Theme> {
     write_builtin_if_missing(&dir, "nord.json", &nord_theme());
     write_builtin_if_missing(&dir, "vempire.json", &vempire_theme());
 
+    sort_themes(&mut themes);
     themes
+}
+
+/// The two default themes first, the rest by name.
+fn sort_themes(themes: &mut [Theme]) {
+    themes.sort_by_cached_key(|theme| match theme.name.as_str() {
+        "Default Dark" => (0, String::new()),
+        "Default Light" => (1, String::new()),
+        name => (2, name.to_lowercase()),
+    });
+}
+
+/// Adds every theme in `dir` whose name is not already listed.
+fn read_themes(dir: &Path, themes: &mut Vec<Theme>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let Ok(contents) = fs::read_to_string(&path) else {
+            continue;
+        };
+        match serde_json::from_str::<Theme>(&contents) {
+            Ok(theme) if themes.iter().all(|t| t.name != theme.name) => themes.push(theme),
+            Ok(_) => {}
+            Err(e) => eprintln!("Malformed theme file {}: {e}", path.display()),
+        }
+    }
+}
+
+/// Rewrites a built-in theme file that still holds an earlier default, so the
+/// more readable colours arrive. A file the user has edited is left alone.
+fn upgrade_old_builtins(dir: &Path) {
+    let upgrades = [
+        (
+            "jessica-dark.json",
+            jessica_dark_theme(),
+            "primary",
+            "#6F2D86",
+        ),
+        (
+            "solarised-dark.json",
+            solarised_dark_theme(),
+            "text",
+            "#93A1A1",
+        ),
+    ];
+    for (filename, new, key, old_value) in upgrades {
+        let path = dir.join(filename);
+        let Some(found) = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Theme>(&text).ok())
+        else {
+            continue;
+        };
+        let mut old = new.colors.clone();
+        old.insert(key.into(), old_value.into());
+        if found.name == new.name && found.colors == old {
+            if let Ok(json) = serde_json::to_string_pretty(&new) {
+                let _ = fs::write(path, json);
+            }
+        }
+    }
 }
 
 fn write_builtin_if_missing(dir: &Path, filename: &str, theme: &Theme) {
@@ -144,7 +199,7 @@ fn jessica_dark_theme() -> Theme {
         "#1E1E1E", // background
         "#373737", // surface
         "#DCDCDC", // text
-        "#6F2D86", // primary
+        "#9B4DB8", // primary
         "#4ade80", // success
         "#f87171", // error
     )
@@ -155,7 +210,7 @@ fn solarised_dark_theme() -> Theme {
         "Solarised Dark",
         "#002B36", // background
         "#0A4050", // surface
-        "#93A1A1", // text
+        "#C5D1D1", // text
         "#268BD2", // primary
         "#4ade80", // success
         "#f87171", // error
@@ -185,4 +240,44 @@ fn vempire_theme() -> Theme {
     // Vempire uses a distinct accent colour
     t.colors.insert("accent".into(), "#FF79C6".into());
     t
+}
+
+#[cfg(test)]
+mod theme_file_tests {
+    use super::*;
+
+    #[test]
+    fn defaults_come_first_then_names_in_order() {
+        let mut themes = vec![
+            vempire_theme(),
+            default_light_theme(),
+            nord_theme(),
+            default_dark_theme(),
+        ];
+        sort_themes(&mut themes);
+        let names: Vec<&str> = themes.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["Default Dark", "Default Light", "Nord", "Vempire"]);
+    }
+
+    #[test]
+    fn old_defaults_are_upgraded_but_edited_files_are_kept() {
+        let dir = std::env::temp_dir().join(format!("vt-themes-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut old = jessica_dark_theme();
+        old.colors.insert("primary".into(), "#6F2D86".into());
+        let path = dir.join("jessica-dark.json");
+        fs::write(&path, serde_json::to_string(&old).unwrap()).unwrap();
+        let mut themes = Vec::new();
+        upgrade_old_builtins(&dir);
+        read_themes(&dir, &mut themes);
+        read_themes(&dir, &mut themes); // a second folder adds no duplicates
+        assert_eq!(themes.len(), 1);
+        assert_eq!(themes[0].colors["primary"], "#9B4DB8");
+
+        old.colors.insert("text".into(), "#FFFFFF".into());
+        fs::write(&path, serde_json::to_string(&old).unwrap()).unwrap();
+        upgrade_old_builtins(&dir);
+        assert!(fs::read_to_string(&path).unwrap().contains("#6F2D86"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

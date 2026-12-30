@@ -1,0 +1,125 @@
+/* Marquee layout: quality across the top, video settings beside the files.
+   Every colour comes from the theme. Form controls are in marquee-controls.css. */
+
+:root {
+  --rail-w: 344px;
+  --radius: 14px;
+  --radius-sm: 9px;
+  --ctl-h: 36px;
+  --page: color-mix(in srgb, var(--background) 92%, #000);
+  --card: color-mix(in srgb, var(--surface) 26%, var(--background));
+  --primary-fill: linear-gradient(color-mix(in srgb, var(--primary) 92%, #fff), color-mix(in srgb, var(--primary) 88%, #000));
+  /* !important: these replace the fixed greys the theme code sets inline. */
+  --glass-border: color-mix(in srgb, var(--text) 14%, transparent) !important;
+  --glass-input-bg: color-mix(in srgb, var(--surface) 45%, transparent) !important;
+  --glass-toggle-bg: color-mix(in srgb, var(--surface) 45%, transparent) !important;
+  --glass-hover: color-mix(in srgb, var(--text) 8%, transparent) !important;
+  --glass-strip-bg: var(--page) !important;
+  --glass-overlay-bg: color-mix(in srgb, var(--background) 78%, transparent) !important;
+}
+
+html, body { background: var(--page); font-size: 14px; }
+
+/* Hidden until the saved settings are in. Shows after 3s whatever happens. */
+#app.starting { visibility: hidden; animation: show-app 0s 3s forwards; }
+#app.starting *, #app.starting *::before, #app.starting *::after { transition: none !important; }
+@keyframes show-app { to { visibility: visible; } }
+/* Reduced motion switches animations off, but this one is the safety net. */
+@media (prefers-reduced-motion: reduce) { #app.starting { animation: show-app 0s 3s forwards !important; } }
+
+/* ── Top bar: the quality marquee ── */
+#top-bar { display: flex; align-items: center; gap: var(--s3); padding: var(--s4) var(--s4) 0; flex-shrink: 0; }
+#top-bar .rail-brand { width: var(--rail-w); flex-shrink: 0; margin: 0; padding: 0; font-size: 24px; white-space: nowrap; }
+#top-bar .rail-brand::after { display: none; }
+#top-bar #profile-list { flex: 1 1 auto; flex-direction: row; gap: var(--s3); min-width: 0; overflow-x: auto; padding: 2px; }
+#top-bar .profile-card {
+  flex: 1 1 0; min-width: 124px; height: 66px; justify-content: center; align-items: center;
+  text-align: center; gap: 1px; padding: var(--s1) var(--s2); border-radius: var(--radius);
+}
+#top-bar .profile-card::before, #top-bar .profile-card::after { display: none; }
+#top-bar .profile-card:hover { transform: none; box-shadow: none; }
+#top-bar .profile-card[data-profile="custom"] { border-style: solid; opacity: 1; }
+#top-bar .profile-card.active { background: var(--primary-fill); border-color: var(--primary); }
+#top-bar .profile-card.active :is(.profile-name, .profile-desc) { color: var(--text-on-primary); }
+.profile-name { font-size: 15px; font-weight: 700; }
+.profile-desc { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#btn-settings { width: 66px; height: 66px; flex-shrink: 0; font-size: 28px; border-radius: var(--radius); }
+
+/* ── Panels ── */
+#main-area { padding: var(--s3) var(--s4); }
+#right-panel, #left-panel { background: var(--card); border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: none; }
+#right-panel { min-width: 320px; max-width: 520px; }
+#right-panel.collapsed { min-width: 0; max-width: 0; border-width: 0; }
+#left-panel { overflow: hidden; }
+#splitter { width: var(--s3); }
+#splitter, #splitter::before { background: transparent; }
+.rail-scroll { padding: var(--s3) var(--s4); }
+#right-panel .rail-title { font-size: 17px; letter-spacing: 0; text-transform: none; color: var(--text); margin: 0 0 var(--s1); }
+
+/* ── Files ── */
+.panel-header { align-items: center; padding: var(--s3) var(--s4); gap: var(--s3); }
+.ws-title { font-size: 19px; font-weight: 800; }
+.queue-summary { margin-right: var(--s2); }
+.btn { font-size: 13px; padding: 0 var(--s4); border-radius: var(--radius-sm); }
+.btn-add, .btn-primary { background: var(--primary-fill); color: var(--text-on-primary); border-color: var(--primary); border-radius: var(--radius-sm); }
+/* Coloured buttons keep their colour on hover and brighten. */
+:is(.btn-add, .btn-primary):hover:not(:disabled) { background: var(--primary-fill); border-color: var(--primary); filter: brightness(1.12); }
+#toolbar #btn-pause:hover:not(:disabled) { filter: brightness(1.12); }
+#queue-table th { background: color-mix(in srgb, var(--surface) 45%, var(--card)); }
+
+/* Empty queue: a wave behind the invitation, and no table to scroll. */
+#queue-empty-state.visible ~ #queue-table { display: none; }
+#queue-empty-state { inset: 0 var(--s4) var(--s3); overflow: hidden; border: 2px dashed var(--glass-border); border-radius: var(--radius); }
+#queue-empty-state > :not(svg) { position: relative; }
+.empty-wave { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--accent); }
+.empty-icon { font-size: 56px; line-height: 1; color: var(--accent); }
+.empty-big { font-size: 30px; }
+.empty-hint { font-size: 15px; max-width: 560px; }
+
+/* ── Start, pause and cancel ── */
+#toolbar { padding: var(--s3) var(--s4); }
+#toolbar .btn { height: 50px; min-width: 100px; font-size: 16px; }
+#toolbar #btn-start { width: 250px; font-size: 18px; }
+#btn-pause { order: 1; }
+#btn-cancel-current { order: 2; }
+#btn-cancel-all { order: 3; color: var(--error); }
+#toolbar #btn-pause:not(:disabled) { min-width: 130px; background: var(--primary); color: var(--text-on-primary); border-color: var(--primary); }
+/* Start while idle; Pause, Skip and Cancel while encoding. */
+#app:not(:has(#bottom-panel.is-encoding)) :is(#btn-pause, #btn-cancel-current, #btn-cancel-all) { display: none; }
+#app:has(#bottom-panel.is-encoding) #btn-start-wrapper { display: none; }
+
+/* ── Hover outline, the same on every button ── */
+/* The ids in the list give the rule enough weight to beat the coloured states. */
+:is(.btn, .profile-card, #bottom-panel-toggle, #toolbar #btn-pause):hover:not(:disabled) { border-color: var(--text-muted); }
+/* Fields and joined choices too. A selected field keeps its own outline. */
+:is(#right-panel, #modal-settings, #destination-bar) :is(select, input[type="text"], input[type="number"], .rc-toggle, #radio-output-mode):hover:not(:focus, :disabled) { border-color: var(--text-muted); }
+
+/* ── Status strip ── */
+#bottom-panel { box-shadow: none; }
+#status-strip { min-height: 52px; padding: 0 var(--s4); }
+#status-strip-info { flex: 0 1 auto; }
+#status-strip-bars { flex: 1 1 200px; flex-direction: row; gap: var(--s4); width: auto; }
+.bar-row { flex: 1 1 0; }
+
+/* ── Pop-up windows ── */
+/* The backdrop dims while the window rises. Neither blurs the page or makes
+   the window see-through, which flickered in the webview. */
+.modal-overlay { backdrop-filter: none; animation: dim-in 200ms ease-out; }
+.modal-box { animation: rise-in 220ms cubic-bezier(0.2, 0.8, 0.3, 1); }
+@keyframes dim-in { from { background-color: transparent; } }
+@keyframes rise-in { from { transform: translateY(18px) scale(0.96); } to { transform: none; } }
+
+/* ── Narrower windows ── */
+@media (max-width: 1400px) {
+  :root { --rail-w: 326px; }
+  #top-bar .rail-brand { width: auto; font-size: 20px; }
+  .profile-desc { display: none; }
+}
+@media (max-width: 1100px) {
+  #top-bar .rail-brand, .queue-summary { display: none; }
+  #toolbar #btn-start { width: 170px; }
+}
+@media (max-width: 820px) {
+  #main-area { gap: var(--s3); }
+  #right-panel { min-width: 0; max-width: none; max-height: 40vh; }
+}

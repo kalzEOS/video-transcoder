@@ -5,6 +5,7 @@ pub mod encoder;
 pub mod events;
 pub mod ffmpeg;
 mod gpu;
+pub mod gpu_drawing;
 pub mod hdr10plus_pipeline;
 pub mod hevc_utils;
 mod keeps;
@@ -957,6 +958,9 @@ pub fn run() {
             execute_post_batch_action,
             keep_sources,
             list_gpus,
+            crate::gpu_drawing::commands::get_gpu_drawing,
+            crate::gpu_drawing::commands::set_gpu_drawing,
+            crate::gpu_drawing::commands::gpu_drawing_ready,
             check_ffmpeg_available,
             get_ffmpeg_dir,
             download_ffmpeg,

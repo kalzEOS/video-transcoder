@@ -1,6 +1,6 @@
 [package]
 name = "video-transcoder"
-version = "2.7.3"
+version = "2.7.4"
 description = "Video Transcoder - batch video encoder"
 authors = ["claude.ai", "obelisk-complex"]
 license = "GPL-3.0-or-later"

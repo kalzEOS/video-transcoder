@@ -1,8 +1,10 @@
 // Shared column sizing for the queue header and every body row.
 // The colgroup is the single source of truth; rerendering tbody cannot reset it.
 (() => {
-  const STORAGE_KEY = 'histv.queueColumnWidths.v1';
-  const DEFAULTS = [36, 280, 110, 130, 130, 110, 125, 125, 130];
+  const STORAGE_KEY = 'histv.queueColumnWidths.v2';
+  const OLD_KEY = 'histv.queueColumnWidths.v1';
+  const OLD_NAME_WIDTH = 280;
+  const DEFAULTS = [36, 420, 110, 130, 130, 110, 125, 125, 130];
   const MINIMUMS = [36, 120, 70, 90, 90, 70, 90, 90, 90];
 
   function normalizeWidths(widths) {
@@ -13,10 +15,13 @@
     return widths.reduce((sum, width) => sum + width, 0);
   }
 
-  function readWidths(count) {
+  function readWidths(count, storage = localStorage) {
     try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      const current = storage.getItem(STORAGE_KEY);
+      const saved = JSON.parse(current || storage.getItem(OLD_KEY) || 'null');
       if (Array.isArray(saved) && saved.length === count && saved.every(Number.isFinite)) {
+        // Every start used to save the widths, chosen or not: widen the old default.
+        if (!current && saved[1] === OLD_NAME_WIDTH) saved[1] = DEFAULTS[1];
         return normalizeWidths(saved);
       }
     } catch (_) { /* invalid saved layout: use defaults */ }
@@ -71,5 +76,5 @@
   }
 
   globalThis.setupQueueColumnResize = setupQueueColumnResize;
-  if (typeof module !== 'undefined') module.exports = { MINIMUMS, normalizeWidths, totalWidth };
+  if (typeof module !== 'undefined') module.exports = { MINIMUMS, normalizeWidths, totalWidth, readWidths };
 })();
