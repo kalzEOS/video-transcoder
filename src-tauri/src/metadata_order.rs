@@ -69,7 +69,7 @@ pub async fn packet_timeline(
             "-v",
             "error",
             "-select_streams",
-            "v:0",
+            "V:0",
             "-show_packets",
             "-show_entries",
             "packet=pts_time",

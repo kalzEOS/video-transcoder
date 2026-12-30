@@ -69,6 +69,10 @@ impl Scan {
         let stream = self.0.entry(index).or_default();
         if kind == "stream" {
             stream.kind = fields.get("codec_type").unwrap_or(&"").to_string();
+            // Cover art is not part of the video.
+            if fields.get("disposition:attached_pic") == Some(&"1") {
+                stream.kind = "cover".into();
+            }
             stream.codec = fields.get("codec_name").unwrap_or(&"").to_string();
         } else {
             let number = |name| {
@@ -99,7 +103,7 @@ async fn scan(path: &str, fps: f64, strict: bool, sink: &dyn EventSink) -> Resul
     let mut child = crate::ffmpeg::ffprobe_command()
         .kill_on_drop(true)
         .args(["-v", "error", "-show_packets", "-show_streams", "-show_entries",
-            "packet=stream_index,pts_time,dts_time,duration_time:stream=index,codec_type,codec_name",
+            "packet=stream_index,pts_time,dts_time,duration_time:stream=index,codec_type,codec_name:stream_disposition=attached_pic",
             "-of", "compact=p=1:nk=0", path])
         .stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().map_err(|e| format!("Cannot start packet validation: {e}"))?;
@@ -253,6 +257,19 @@ mod tests {
         }
         scan
     }
+    #[test]
+    fn cover_art_is_not_a_second_video_track() {
+        let mut output = media(144, 144, 0.0);
+        output
+            .line(
+                "stream|index=2|codec_name=mjpeg|codec_type=video|disposition:attached_pic=1",
+                24.0,
+                true,
+            )
+            .unwrap();
+        compare(&media(144, 144, 0.0), &output, &[(0, true)], 0, true, 24.0).unwrap();
+    }
+
     #[test]
     fn complete_audio_cannot_hide_truncated_video() {
         assert!(compare(

@@ -1,0 +1,404 @@
+//! Cover art. FFmpeg's stream mapping does not carry a cover into the new file
+//! as a cover, so it is added to the finished encode in a short second pass.
+//! Approach adapted from obelisk-complex/histv-universal (GPL-3.0).
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::events::EventSink;
+
+/// The streams of `kind` that are not cover art.
+fn tracks<'a>(probe: &'a Value, kind: &str) -> impl Iterator<Item = &'a Value> {
+    let kind = kind.to_string();
+    streams(probe).filter(move |s| s["codec_type"] == kind.as_str() && !is_cover(s))
+}
+
+fn streams(probe: &Value) -> impl Iterator<Item = &Value> {
+    probe["streams"].as_array().into_iter().flatten()
+}
+
+fn is_cover(stream: &Value) -> bool {
+    stream["codec_type"] == "video" && stream["disposition"]["attached_pic"] == 1
+}
+
+/// How many cover pictures a probed file has.
+pub fn count(probe: &Value) -> usize {
+    streams(probe).filter(|s| is_cover(s)).count()
+}
+
+/// Replaces `to` with `from` in one step, also when they are on different disks
+/// (a job's workspace can be), so `to` is never left half written.
+fn move_over(from: &Path, to: &Path) -> std::io::Result<()> {
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    let parent = to.parent().filter(|p| !p.as_os_str().is_empty());
+    let near = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
+    std::fs::copy(from, near.path())?;
+    near.persist(to)?;
+    std::fs::remove_file(from)
+}
+
+/// Matroska reads an attached BMP back as a plain file, not a cover.
+fn converts(cover: &Value, mkv: bool) -> bool {
+    mkv && cover["codec_name"] == "bmp"
+}
+
+/// Writes every track's flags out as they are. Left to itself, FFmpeg marks a
+/// first track as default when a file has several of a kind.
+fn keep_flags(probe: &Value) -> Vec<OsString> {
+    let mut args = Vec::new();
+    for (kind, letter) in [("video", "v"), ("audio", "a"), ("subtitle", "s")] {
+        for (n, track) in tracks(probe, kind).enumerate() {
+            let flags: Vec<&str> = track["disposition"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(_, set)| **set == 1)
+                .map(|(name, _)| name.as_str())
+                .collect();
+            let flags = if flags.is_empty() {
+                "0".to_string()
+            } else {
+                flags.join("+")
+            };
+            args.extend([format!("-disposition:{letter}:{n}").into(), flags.into()]);
+        }
+    }
+    args
+}
+
+/// FFmpeg arguments that write `output` again with the `images` as its covers.
+fn attach_args(
+    output: &Path,
+    probe: &Value,
+    images: &[(std::path::PathBuf, &Value)],
+    mkv: bool,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["-i".into(), output.into()];
+    if mkv {
+        // Matroska holds a cover as an attached file.
+        args.extend(["-map", "0", "-c", "copy"].map(OsString::from));
+        args.extend(keep_flags(probe));
+        let attached = streams(probe)
+            .filter(|s| s["codec_type"] == "attachment")
+            .count();
+        for (n, (image, cover)) in images.iter().enumerate() {
+            let at = attached + n;
+            let extension = image.extension().unwrap_or_default().to_string_lossy();
+            let converted = converts(cover, mkv);
+            let mimetype = cover["tags"]["mimetype"]
+                .as_str()
+                .filter(|_| !converted)
+                .map(str::to_string)
+                .unwrap_or_else(|| match extension.as_ref() {
+                    "jpg" => "image/jpeg".to_string(),
+                    other => format!("image/{other}"),
+                });
+            // MP4 covers have no name of their own.
+            let name = cover["tags"]["filename"]
+                .as_str()
+                .filter(|_| !converted)
+                .map(str::to_string)
+                .unwrap_or_else(|| match n {
+                    0 => format!("cover.{extension}"),
+                    _ => format!("cover{}.{extension}", n + 1),
+                });
+            args.extend(["-attach".into(), image.into()]);
+            args.extend([
+                format!("-metadata:s:t:{at}").into(),
+                format!("mimetype={mimetype}").into(),
+                format!("-metadata:s:t:{at}").into(),
+                format!("filename={name}").into(),
+            ]);
+        }
+        return args;
+    }
+    // MP4 holds a cover as one more video track, marked as a picture.
+    for (image, _) in images {
+        args.extend(["-i".into(), image.into()]);
+    }
+    args.extend(["-map", "0:v", "-map", "0:a?", "-map", "0:s?"].map(OsString::from));
+    for n in 0..images.len() {
+        args.extend(["-map".into(), format!("{}:v", n + 1).into()]);
+    }
+    args.extend(
+        [
+            "-c",
+            "copy",
+            "-strict",
+            "unofficial",
+            "-movflags",
+            "+faststart",
+        ]
+        .map(OsString::from),
+    );
+    args.extend(keep_flags(probe));
+    let videos = tracks(probe, "video").count();
+    for n in 0..images.len() {
+        args.extend([
+            format!("-disposition:v:{}", videos + n).into(),
+            "attached_pic".into(),
+        ]);
+    }
+    // MP4 reports a track's title as "name", which a copy would drop.
+    for (kind, letter) in [("video", "v"), ("audio", "a"), ("subtitle", "s")] {
+        for (n, track) in tracks(probe, kind).enumerate() {
+            if let Some(name) = track["tags"]["name"].as_str() {
+                args.extend([
+                    format!("-metadata:s:{letter}:{n}").into(),
+                    format!("title={name}").into(),
+                ]);
+            }
+        }
+    }
+    args
+}
+
+/// Runs a command to completion, stopping it if the batch is cancelled.
+async fn run(
+    mut command: tokio::process::Command,
+    sink: &dyn EventSink,
+) -> Result<Vec<u8>, String> {
+    command.kill_on_drop(true);
+    let output = command.output();
+    tokio::pin!(output);
+    loop {
+        tokio::select! {
+            result = &mut output => {
+                let result = result.map_err(|e| e.to_string())?;
+                if result.status.success() {
+                    return Ok(result.stdout);
+                }
+                let error = String::from_utf8_lossy(&result.stderr);
+                return Err(error.lines().last().unwrap_or("FFmpeg failed").to_string());
+            }
+            _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                if sink.cancellation_requested() {
+                    return Err("cancelled".into());
+                }
+            }
+        }
+    }
+}
+
+async fn probe(path: &Path, sink: &dyn EventSink) -> Result<Value, String> {
+    let mut command = crate::ffmpeg::ffprobe_command();
+    command
+        .args(["-v", "error", "-show_streams", "-of", "json"])
+        .arg(path);
+    serde_json::from_slice(&run(command, sink).await?).map_err(|e| e.to_string())
+}
+
+async fn ffmpeg(args: Vec<OsString>, sink: &dyn EventSink) -> Result<(), String> {
+    let mut command = crate::ffmpeg::ffmpeg_command();
+    command.args(["-v", "error", "-nostdin", "-y"]).args(args);
+    run(command, sink).await.map(|_| ())
+}
+
+/// Where to build the new copy. A job that already holds a disk reservation
+/// works inside its own workspace, so its space is not counted twice.
+enum Scratch {
+    Job(PathBuf),
+    Own(crate::temp_workspace::JobWorkspace),
+}
+
+impl Scratch {
+    fn new(output: &Path, job: Option<&Path>) -> Result<Self, String> {
+        let size = std::fs::metadata(output).map_err(|e| e.to_string())?.len();
+        if let Some(job) = job {
+            crate::temp_workspace::check_stage(job, Some(output), size, size, "adding cover art")?;
+            return Ok(Self::Job(job.to_path_buf()));
+        }
+        let parent = output.parent().filter(|p| !p.as_os_str().is_empty());
+        // The workspace reserves four times this figure: one copy of the
+        // encode is all that is needed here.
+        crate::temp_workspace::create_job_workspace(parent.unwrap_or(Path::new(".")), size / 4)
+            .map(Self::Own)
+    }
+
+    fn path(&self) -> &Path {
+        match self {
+            Self::Job(path) => path,
+            Self::Own(workspace) => workspace.path(),
+        }
+    }
+}
+
+/// Adds `source`'s cover art to the finished encode at `output`, which is left
+/// as it was if that fails. `job` is the encode's own workspace, if it has one.
+pub async fn carry(
+    source: &Path,
+    output: &Path,
+    job: Option<&Path>,
+    sink: &dyn EventSink,
+) -> Result<(), String> {
+    let wanted = probe(source, sink).await?;
+    if count(&wanted) == 0 {
+        return Ok(());
+    }
+    let had = probe(output, sink).await?;
+    let extension = output
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let mkv = extension == "mkv";
+    if count(&had) > 0 || !(mkv || extension == "mp4") {
+        return Ok(());
+    }
+    sink.processing_stage("finalizing", "Adding cover art...", None);
+    // Removed with its owner, or by a later run if the app is killed.
+    let scratch = Scratch::new(output, job)?;
+
+    let mut images = Vec::new();
+    for (n, cover) in streams(&wanted).filter(|s| is_cover(s)).enumerate() {
+        let suffix = match cover["codec_name"].as_str() {
+            Some("mjpeg") => "jpg",
+            Some("png") => "png",
+            Some("bmp") if mkv => "png",
+            Some("bmp") => "bmp",
+            Some(other) if mkv => other,
+            other => return Err(format!("MP4 cannot hold a {} cover", other.unwrap_or("?"))),
+        };
+        let image = scratch.path().join(format!("cover{n}.{suffix}"));
+        let mut args: Vec<OsString> = vec!["-i".into(), source.into()];
+        args.extend(["-map".into(), format!("0:{}", cover["index"]).into()]);
+        let codec = if converts(cover, mkv) { "png" } else { "copy" };
+        args.extend(
+            [
+                "-c:v",
+                codec,
+                "-frames:v",
+                "1",
+                "-f",
+                "image2",
+                "-update",
+                "1",
+            ]
+            .map(OsString::from),
+        );
+        args.push(image.clone().into());
+        ffmpeg(args, sink).await?;
+        images.push((image, cover));
+    }
+
+    let rebuilt = scratch.path().join(format!("with-cover.{extension}"));
+    let mut args = attach_args(output, &had, &images, mkv);
+    args.push(rebuilt.clone().into());
+    ffmpeg(args, sink).await?;
+    move_over(&rebuilt, output).map_err(|e| format!("could not replace the encode: {e}"))?;
+    let _ = std::fs::remove_file(&rebuilt);
+    for (image, _) in &images {
+        let _ = std::fs::remove_file(image);
+    }
+    sink.log("  Cover art carried over");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_helpers::NoopSink;
+
+    fn make(args: &[&str], out: &Path) {
+        let done = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y"])
+            .args(args)
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    }
+
+    fn inspect(path: &Path) -> Value {
+        let out = std::process::Command::new("ffprobe")
+            .args(["-v", "error", "-show_streams", "-of", "json"])
+            .arg(path)
+            .output()
+            .unwrap();
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    /// The default and forced flags of every audio and subtitle track.
+    fn flags(probe: &Value) -> Vec<(Value, Value)> {
+        ["audio", "subtitle"]
+            .iter()
+            .flat_map(|kind| tracks(probe, kind))
+            .map(|s| {
+                (
+                    s["disposition"]["default"].clone(),
+                    s["disposition"]["forced"].clone(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_bmp_cover_is_attached_to_matroska_as_png() {
+        let cover = serde_json::json!({"codec_name": "bmp", "tags": {"filename": "c.bmp"}});
+        let images = [(PathBuf::from("cover0.png"), &cover)];
+        let args = attach_args(Path::new("in.mkv"), &Value::Null, &images, true);
+        assert!(args.contains(&"mimetype=image/png".into()));
+        assert!(args.contains(&"filename=cover.png".into()));
+    }
+
+    #[tokio::test]
+    async fn covers_are_added_without_changing_any_track() {
+        if std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipped: FFmpeg is not installed");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let cue = dir.path().join("cue.srt");
+        std::fs::write(&cue, "1\n00:00:00,000 --> 00:00:00,800\nHi\n").unwrap();
+        let cue = cue.to_str().unwrap();
+        let picture = dir.path().join("cover.jpg");
+        make(
+            &["-f", "lavfi", "-i", "color=red:s=64x96", "-frames:v", "1"],
+            &picture,
+        );
+        let picture = picture.to_str().unwrap();
+        // Two audio and two subtitle tracks, none of them the default.
+        #[rustfmt::skip]
+        let inputs = [
+            "-f", "lavfi", "-i", "testsrc=d=1:s=128x72",
+            "-f", "lavfi", "-i", "sine=d=1", "-i", cue,
+            "-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "2:s", "-map", "2:s",
+            "-disposition:a", "0", "-disposition:s", "0",
+        ];
+        let source = dir.path().join("source.mkv");
+        let mut args = inputs.to_vec();
+        #[rustfmt::skip]
+        args.extend([
+            "-default_mode", "passthrough", "-attach", picture,
+            "-metadata:s:t:0", "mimetype=image/jpeg", "-metadata:s:t:0", "filename=cover.jpg",
+        ]);
+        make(&args, &source);
+
+        for (extension, subtitles) in [("mkv", "srt"), ("mp4", "mov_text")] {
+            let output = dir.path().join(format!("output.{extension}"));
+            let mut args = inputs.to_vec();
+            args.extend(["-c:s", subtitles]);
+            if extension == "mkv" {
+                args.extend(["-default_mode", "passthrough"]);
+            }
+            make(&args, &output);
+            let before = inspect(&output);
+            carry(&source, &output, None, &NoopSink).await.unwrap();
+            let after = inspect(&output);
+            assert_eq!(count(&after), 1, "{extension}");
+            assert_eq!(flags(&after), flags(&before), "{extension}");
+        }
+    }
+}

@@ -443,7 +443,7 @@ pub async fn demux_to_annexb(
             "-i",
             &input_path.to_string_lossy(),
             "-map",
-            "0:v:0",
+            "0:V:0",
             "-c:v",
             "copy",
             "-bsf:v",
