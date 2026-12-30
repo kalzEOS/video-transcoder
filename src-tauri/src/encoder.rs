@@ -1388,6 +1388,7 @@ async fn handle_post_encode(
         if dst_size > src_size + deadband
             && src_size > 0
             && !is_image_source
+            && queue[idx].probe.video_codec != "mjpeg"
             && !is_copy
             && !tone_mapped
             && (!settings.compatibility_mode || queue[idx].probe.video_codec == "h264")
@@ -1698,7 +1699,11 @@ async fn encode_single_file(
     let item_video_bitrate_mbps = queue[idx].probe.video_bitrate_mbps;
     let item_duration_secs = queue[idx].probe.duration_secs;
     let item_is_hdr = queue[idx].probe.is_hdr;
-    let is_image_source = matches!(item_video_codec.as_str(), "gif" | "apng" | "mjpeg" | "webp");
+    let is_image_source = crate::video_format::is_picture_file(
+        &item_video_codec,
+        &item_full_path,
+        !queue[idx].probe.audio_streams.is_empty() || queue[idx].probe.subtitle_stream_count > 0,
+    );
     let is_animated_webp =
         item_video_codec == "webp" && item_full_path.to_lowercase().ends_with(".webp");
 
@@ -1716,8 +1721,8 @@ async fn encode_single_file(
     // 12-bit and non-4:2:0 material must not be sent to an 8/10-bit 4:2:0
     // hardware surface. Keep the source precision on a compatible SW encoder.
     if source_format.bit_depth > 10
-        || source_format.pixel_format.starts_with("yuv422")
-        || source_format.pixel_format.starts_with("yuv444")
+        || source_format.pixel_format.contains("422")
+        || source_format.pixel_format.contains("444")
         || (source_format.bit_depth == 10 && resolved.codec_family == "h264")
     {
         resolved.encoder_name = software_fallback(&resolved.codec_family).into();
@@ -2196,11 +2201,16 @@ async fn encode_single_file(
         // Probe CRF viability with 3 x 10-second samples
         sink.log("  Precision mode: probing CRF viability...");
 
+        // The samples need the same padding as the real encode.
+        let mut sample_args = video_args.clone();
+        if source_format.pad_to_even {
+            sample_args.extend(["-vf".into(), crate::video_format::PAD_TO_EVEN.into()]);
+        }
         let probe_result = probe_crf_viability(
             &CrfProbeConfig {
                 input_path: &item_full_path,
                 duration_secs: item_duration_secs,
-                video_args: &video_args,
+                video_args: &sample_args,
                 pix_fmt: file_pix_fmt,
                 threads: settings.threads,
                 low_priority: settings.low_priority,
@@ -3233,6 +3243,9 @@ pub async fn run_encode_loop(
                     .is_some_and(|stamp: &SourceStamp| stamp.unchanged(std::path::Path::new(path)))
             };
 
+            let probed = queue[idx].probe.video_format.clone();
+            queue[idx].probe.video_format =
+                probed.camera_layout(&queue[idx].probe.video_codec, settings.compatibility_mode);
             let result = encode_single_file(
                 idx,
                 queue,
@@ -3253,6 +3266,7 @@ pub async fn run_encode_loop(
                 batch_stderr_log.clone(),
             )
             .await;
+            queue[idx].probe.video_format = probed;
 
             match result {
                 EncodeFileResult::Done => {
@@ -3471,7 +3485,11 @@ async fn validate_encoded_output(
     source
         .tracks
         .verify(&output.tracks, path.ends_with(".mp4"))?;
-    if (source.video_width, source.video_height) != (output.video_width, output.video_height) {
+    // Odd-sized Motion JPEG is padded by one pixel to be encodable.
+    let pad = |size: u32| size + u32::from(source.video_format.pad_to_even) * (size % 2);
+    if (pad(source.video_width), pad(source.video_height))
+        != (output.video_width, output.video_height)
+    {
         return Err(format!(
             "Frame dimensions changed: {}x{} -> {}x{}",
             source.video_width, source.video_height, output.video_width, output.video_height
