@@ -84,6 +84,9 @@ impl EventSink for TauriSink {
             }),
         );
     }
+    fn keep_sources_requested(&self) -> bool {
+        crate::keeps::KEEP_SOURCES.load(std::sync::atomic::Ordering::Relaxed)
+    }
     fn log(&self, message: &str) {
         let _ = self.app.emit("log", message);
     }

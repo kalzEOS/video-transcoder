@@ -56,8 +56,10 @@
     const hdrModeNote = $('#hdr-mode-note');
     const compatHdr = createCompatHdrMemory();
     const destructiveGate = createDestructiveGate();
+    const customCommandGate = createCustomCommandGate();
     let av1BeforeCompat = false; // Restored when Compatibility is switched off.
     const numThreads      = $('#num-threads');
+    const selGpu          = $('#sel-gpu');
     const chkLowPriority  = $('#chk-low-priority');
     const selTheme        = $('#sel-theme');
     const txtOutputFolder = $('#txt-output-folder');
@@ -201,6 +203,10 @@
           : cfg.preserveHdr === false ? 'sdr' : 'auto');
         chkPrecision.checked = cfg.precisionMode || false;
         chkHardwareDecoding.checked = cfg.hardwareDecoding || false;
+        const cards = await invoke('list_gpus');
+        for (const card of cards) selGpu.add(new Option(card.name, card.id));
+        selGpu.value = cards.some(card => card.id === cfg.gpu) ? cfg.gpu : '';
+        $('#row-gpu').classList.toggle('hidden', cards.length < 2);
 		chkPreserveAv1.checked = cfg.preserveAv1 || false;
         chkCompat.checked = cfg.compatibilityMode || false;
         // Compat wins on load; a saved AV1 choice returns when it is turned off.
@@ -224,7 +230,9 @@
         selTempLocation.value = cfg.tempFilesLocation || 'automatic';
         txtCustomTemp.value = cfg.customTempDirectory || '';
         rowCustomTemp.hidden = selTempLocation.value !== 'custom';
-        selPostAction.value = cfg.postAction || 'None';
+        const post = customCommandGate.load(cfg);
+        selPostAction.value = post.postAction;
+        if (post.held) appendLog('[post-batch] Custom commands now really run. Pick "Custom Command" again if you want yours.');
         toggleCustomCommand();
         txtCustomCmd.value = cfg.customCommand || '';
         numCountdown.value = cfg.postCountdown || 0;
@@ -264,6 +272,8 @@
               postAction: selPostAction.value,
               postCountdown: parseInt(numCountdown.value, 10) || 0,
               customCommand: txtCustomCmd.value,
+              customCommandReady: customCommandGate.isReady(),
+              gpu: selGpu.value,
               targetBitrate: parseInt(numBitrate.value, 10) || 4,
               peakMultiplier: getCurrentPeakMultiplier(),
               qpI: parseInt(numQpI.value, 10) || 20,
@@ -1595,12 +1605,29 @@
       const simpleSaveControls = [
         txtOutputFolder,
         chkOverwrite, chkDeleteSource, chkSaveLog, chkToast, chkAutoClear,
-        chkPrecision, chkHardwareDecoding, numThreads, chkLowPriority, selPostAction, txtCustomCmd, numCountdown,
+        chkPrecision, chkHardwareDecoding, numThreads, chkLowPriority, selPostAction, txtCustomCmd, numCountdown, selGpu,
         selTempLocation, txtCustomTemp
       ];
       for (const el of simpleSaveControls) {
         el.addEventListener('change', scheduleConfigSave);
       }
+
+      for (const el of [selPostAction, txtCustomCmd]) {
+        el.addEventListener('change', () => {
+          if (selPostAction.value === 'Custom Command') customCommandGate.choose();
+        });
+      }
+
+      // Unticking during a batch stops any further deleting.
+      chkDeleteSource.addEventListener('change', () => {
+        if (!batchRunning && !batchStarting) return;
+        if (chkDeleteSource.checked) {
+          appendLog('Delete source ticked during a batch: it applies from the next batch.');
+        } else {
+          invoke('keep_sources');
+          appendLog('Delete source unticked: no more originals will be deleted in this batch.');
+        }
+      });
 
       // Post-action: show/hide custom command row
       selPostAction.addEventListener('change', toggleCustomCommand);
@@ -1619,8 +1646,8 @@
 
     function toggleCustomCommand() {
       const isNone = selPostAction.value === 'None';
-      rowCustomCmd.style.display = selPostAction.value === 'Custom Command' ? 'flex' : 'none';
-      rowCountdown.style.display = isNone ? 'none' : 'flex';
+      rowCustomCmd.classList.toggle('hidden', selPostAction.value !== 'Custom Command');
+      rowCountdown.classList.toggle('hidden', isNone);
     }
 
     function getOutputMode() {
@@ -1658,10 +1685,10 @@
       }
       if (mode === 'CRF') {
         rowQp.style.display = 'none';
-        rowCrf.style.display = 'flex';
+        rowCrf.classList.remove('hidden');
       } else {
         rowQp.style.display = 'flex';
-        rowCrf.style.display = 'none';
+        rowCrf.classList.add('hidden');
       }
     }
 
@@ -2492,6 +2519,7 @@
             preserveHdr: selHdrMode.value !== 'sdr',
             precisionMode: chkPrecision.checked,
               hardwareDecoding: chkHardwareDecoding.checked,
+              gpu: selGpu.value,
               preserveHdr10plus: selHdrMode.value === 'hdr10plus',
             compatibilityMode: chkCompat.checked,
             preserveAv1: chkPreserveAv1.checked,
@@ -2785,13 +2813,9 @@
 
     async function executePostAction(action) {
       try {
-        if (action === 'Custom Command') {
-          // Custom command is handled differently - just log it for now
-          appendLog(`[post-batch] Executing custom command: ${txtCustomCmd.value}`);
-          // The backend could handle this, but for custom we'd invoke a separate command
-        } else {
-          await invoke('execute_post_batch_action', { action });
-        }
+        const command = action === 'Custom Command' ? txtCustomCmd.value : null;
+        if (command !== null) appendLog(`[post-batch] Running custom command: ${command}`);
+        await invoke('execute_post_batch_action', { action, command });
       } catch (e) {
         appendLog(`[post-batch] Error: ${e}`);
       }
@@ -3086,6 +3110,7 @@
       listen('batch-started', () => {
         batchHadFailures = false;
         batchRunning = true;
+        for (const radio of radioOutputMode) radio.disabled = true;
         btnPause.textContent = 'Pause';
         jobStatus.textContent = 'Encoding...';
         announceStatus('Encoding started');
@@ -3143,6 +3168,7 @@
       listen('batch-finished', async (event) => {
         batchHadFailures = Number(event.payload.failed) > 0;
         batchRunning = false;
+        for (const radio of radioOutputMode) radio.disabled = false;
         document.querySelector('#bottom-panel')?.classList.remove('is-encoding');
         currentEncodingIndex = -1;
         fileEncodeStart = 0;

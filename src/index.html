@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Video Transcoder v2.7.2</title>
+  <title>Video Transcoder v2.7.3</title>
   <link rel="stylesheet" href="css/app.css" />
 </head>
 <body>
@@ -189,6 +189,16 @@
               </select>
             </div>
             <div class="hdr-mode-note" id="hdr-mode-note" aria-live="polite"></div>
+
+            <div class="form-row hidden" id="row-gpu">
+              <label for="sel-gpu" class="has-tooltip">Graphics card
+                <span class="tooltip-icon">?</span>
+                <span class="tooltip-text">The card AMD and Intel hardware encoders run on. Automatic prefers a dedicated card. A change applies from the next batch.</span>
+              </label>
+              <select id="sel-gpu">
+                <option value="">Automatic</option>
+              </select>
+            </div>
 
             <div class="checkbox-row has-tooltip">
               <input type="checkbox" id="chk-hardware-decoding" />
@@ -525,6 +535,7 @@
 
   <script src="js/hdr-options.js"></script>
   <script src="js/destructive-confirm.js"></script>
+  <script src="js/custom-command.js"></script>
   <script src="js/queue-columns.js"></script>
   <script src="js/app.js"></script>
 </body>

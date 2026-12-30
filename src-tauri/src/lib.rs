@@ -1,10 +1,13 @@
+mod custom_command;
 mod damage;
 pub mod disk_monitor;
 pub mod encoder;
 pub mod events;
 pub mod ffmpeg;
+mod gpu;
 pub mod hdr10plus_pipeline;
 pub mod hevc_utils;
+mod keeps;
 pub mod metadata_order;
 pub mod mkv_tags;
 mod output_integrity;
@@ -18,6 +21,7 @@ mod remote_delivery;
 mod sei;
 mod source_stamp;
 pub mod staging;
+mod stall;
 pub mod temp_workspace;
 mod ten_bit;
 pub mod tracks;
@@ -89,6 +93,9 @@ mod gui_commands {
     impl EventSink for IndexMappingSink {
         fn processing_stage(&self, stage: &str, message: &str, percent: Option<f64>) {
             self.inner.processing_stage(stage, message, percent);
+        }
+        fn keep_sources_requested(&self) -> bool {
+            self.inner.keep_sources_requested()
         }
         fn log(&self, message: &str) {
             self.inner.log(message);
@@ -567,6 +574,7 @@ mod gui_commands {
         // Extract GUI-only fields before converting to BatchSettings
         let show_toast = settings.show_toast;
         let post_action = settings.post_action.clone();
+        let chosen_gpu = settings.gpu.clone();
         let post_countdown = settings.post_countdown;
         let overwrite = settings.overwrite;
 
@@ -612,6 +620,7 @@ mod gui_commands {
             b.paused = false;
             b.overwrite_always = overwrite;
             b.hw_fallback_offered = false;
+            keeps::KEEP_SOURCES.store(false, std::sync::atomic::Ordering::Relaxed);
             b.overwrite_response = None;
             b.fallback_response = None;
         }
@@ -668,7 +677,7 @@ mod gui_commands {
         // Spawn the encoding loop in the background
         let state_for_task = state_arc.clone();
         let app_for_task = app.clone();
-        let detected_encoders_for_task = {
+        let mut detected_encoders_for_task = {
             let ve = state_arc.detected_video_encoders.read().await;
             ve.clone()
         };
@@ -682,6 +691,12 @@ mod gui_commands {
         });
 
         tokio::spawn(async move {
+            gpu::apply(
+                &mut detected_encoders_for_task,
+                &chosen_gpu,
+                mapping_sink.as_ref(),
+            )
+            .await;
             let (done, failed, skipped, was_cancelled) = encoder::run_encode_loop(
                 mapping_sink.as_ref(),
                 batch_ctrl.as_ref(),
@@ -796,8 +811,25 @@ mod gui_commands {
     }
 
     #[tauri::command]
-    pub async fn execute_post_batch_action(action: String) -> Result<(), String> {
+    pub async fn execute_post_batch_action(
+        action: String,
+        command: Option<String>,
+    ) -> Result<(), String> {
+        if action == "Custom Command" {
+            return custom_command::run(command.as_deref().unwrap_or_default());
+        }
         encoder::execute_post_action(&action).await
+    }
+
+    #[tauri::command]
+    pub fn list_gpus() -> Vec<gpu::Card> {
+        gpu::cards()
+    }
+
+    /// "Delete source" was unticked mid-batch: delete nothing more.
+    #[tauri::command]
+    pub fn keep_sources() {
+        keeps::KEEP_SOURCES.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[tauri::command]
@@ -923,6 +955,8 @@ pub fn run() {
             respond_overwrite,
             respond_fallback,
             execute_post_batch_action,
+            keep_sources,
+            list_gpus,
             check_ffmpeg_available,
             get_ffmpeg_dir,
             download_ffmpeg,

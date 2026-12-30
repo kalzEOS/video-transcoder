@@ -18,6 +18,10 @@ pub trait EventSink: Send + Sync {
     fn cancellation_requested(&self) -> bool {
         false
     }
+    /// The user no longer wants sources deleted by the running batch.
+    fn keep_sources_requested(&self) -> bool {
+        false
+    }
     fn log(&self, message: &str);
     fn file_progress(&self, percent: f64, time_secs: f64, total_secs: f64, pass: Option<(u8, u8)>);
     fn batch_progress(&self, current: u32, total: usize);
@@ -57,6 +61,9 @@ impl<T: EventSink> EventSink for std::sync::Arc<T> {
     }
     fn cancellation_requested(&self) -> bool {
         (**self).cancellation_requested()
+    }
+    fn keep_sources_requested(&self) -> bool {
+        (**self).keep_sources_requested()
     }
     fn log(&self, message: &str) {
         (**self).log(message)
