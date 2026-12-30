@@ -7,8 +7,11 @@ pub fn run(command: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     let mut shell = {
+        use std::os::windows::process::CommandExt;
         let mut shell = std::process::Command::new("cmd");
-        shell.args(["/C", command]);
+        // cmd does not understand Rust's quoting. With /S it removes only the
+        // outer quotes added here and runs the rest exactly as typed.
+        shell.raw_arg("/S /C").raw_arg(format!("\"{command}\""));
         shell
     };
     #[cfg(not(target_os = "windows"))]

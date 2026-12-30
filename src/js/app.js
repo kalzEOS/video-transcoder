@@ -1614,7 +1614,10 @@
 
       // Unticking during a batch stops any further deleting.
       chkDeleteSource.addEventListener('change', () => {
-        if ((batchRunning || batchStarting) && !chkDeleteSource.checked) {
+        if (!batchRunning && !batchStarting) return;
+        if (chkDeleteSource.checked) {
+          appendLog('Delete source ticked during a batch: it applies from the next batch.');
+        } else {
           invoke('keep_sources');
           appendLog('Delete source unticked: no more originals will be deleted in this batch.');
         }

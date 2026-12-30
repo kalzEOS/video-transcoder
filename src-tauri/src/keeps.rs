@@ -11,6 +11,10 @@ pub static KEEP_SOURCES: AtomicBool = AtomicBool::new(false);
 /// Tags that describe the container or the encode rather than the video.
 fn technical(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
+    // Android notes its own version and capture settings in every video.
+    if key.starts_with("com.android.") {
+        return true;
+    }
     let key = key.split('-').next().unwrap_or_default();
     matches!(
         key,
@@ -150,7 +154,8 @@ mod tests {
                 {"codec_type": "subtitle", "disposition": {"forced": 1}}
             ],
             "chapters": [{"tags": {"title": "One"}}],
-            "format": {"tags": {"title": "My Film", "ENCODER": "old"}}
+            "format": {"tags": {"title": "My Film", "ENCODER": "old",
+                                 "com.android.version": "14"}}
         })
     }
 
