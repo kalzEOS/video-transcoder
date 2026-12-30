@@ -60,3 +60,14 @@ jobs:
       # *definition* always comes from this workflow's commit (github.sha); only
       # the *code* that gets built is checked out at inputs.ref.
       ref: ${{ github.event.inputs.ref || github.sha }}
+
+  linux:
+    # Built on Ubuntu 22.04 so the AppImage runs on older distributions too.
+    uses: ./.github/workflows/build-platform.yml
+    with:
+      os: ubuntu-22.04
+      target: x86_64-unknown-linux-gnu
+      label: linux
+      bundles: appimage
+      ref: ${{ github.event.inputs.ref || github.sha }}
+      run_tests: false
