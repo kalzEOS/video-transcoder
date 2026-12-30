@@ -1089,6 +1089,9 @@ pub struct BatchRequest {
     pub temp_files_location: String,
     #[serde(default)]
     pub custom_temp_directory: String,
+    /// The chosen graphics card's id; empty chooses automatically. GUI only.
+    #[serde(default)]
+    pub gpu: String,
     // GUI-only post-batch fields (not part of BatchSettings)
     #[serde(default)]
     pub show_toast: bool,

@@ -190,6 +190,16 @@
             </div>
             <div class="hdr-mode-note" id="hdr-mode-note" aria-live="polite"></div>
 
+            <div class="form-row hidden" id="row-gpu">
+              <label for="sel-gpu" class="has-tooltip">Graphics card
+                <span class="tooltip-icon">?</span>
+                <span class="tooltip-text">The card AMD and Intel hardware encoders run on. Automatic prefers a dedicated card. A change applies from the next batch.</span>
+              </label>
+              <select id="sel-gpu">
+                <option value="">Automatic</option>
+              </select>
+            </div>
+
             <div class="checkbox-row has-tooltip">
               <input type="checkbox" id="chk-hardware-decoding" />
               <label for="chk-hardware-decoding">Hardware Decoding (GPU)</label>

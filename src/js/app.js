@@ -59,6 +59,7 @@
     const customCommandGate = createCustomCommandGate();
     let av1BeforeCompat = false; // Restored when Compatibility is switched off.
     const numThreads      = $('#num-threads');
+    const selGpu          = $('#sel-gpu');
     const chkLowPriority  = $('#chk-low-priority');
     const selTheme        = $('#sel-theme');
     const txtOutputFolder = $('#txt-output-folder');
@@ -202,6 +203,10 @@
           : cfg.preserveHdr === false ? 'sdr' : 'auto');
         chkPrecision.checked = cfg.precisionMode || false;
         chkHardwareDecoding.checked = cfg.hardwareDecoding || false;
+        const cards = await invoke('list_gpus');
+        for (const card of cards) selGpu.add(new Option(card.name, card.id));
+        selGpu.value = cards.some(card => card.id === cfg.gpu) ? cfg.gpu : '';
+        $('#row-gpu').classList.toggle('hidden', cards.length < 2);
 		chkPreserveAv1.checked = cfg.preserveAv1 || false;
         chkCompat.checked = cfg.compatibilityMode || false;
         // Compat wins on load; a saved AV1 choice returns when it is turned off.
@@ -268,6 +273,7 @@
               postCountdown: parseInt(numCountdown.value, 10) || 0,
               customCommand: txtCustomCmd.value,
               customCommandReady: customCommandGate.isReady(),
+              gpu: selGpu.value,
               targetBitrate: parseInt(numBitrate.value, 10) || 4,
               peakMultiplier: getCurrentPeakMultiplier(),
               qpI: parseInt(numQpI.value, 10) || 20,
@@ -1599,7 +1605,7 @@
       const simpleSaveControls = [
         txtOutputFolder,
         chkOverwrite, chkDeleteSource, chkSaveLog, chkToast, chkAutoClear,
-        chkPrecision, chkHardwareDecoding, numThreads, chkLowPriority, selPostAction, txtCustomCmd, numCountdown,
+        chkPrecision, chkHardwareDecoding, numThreads, chkLowPriority, selPostAction, txtCustomCmd, numCountdown, selGpu,
         selTempLocation, txtCustomTemp
       ];
       for (const el of simpleSaveControls) {
@@ -2513,6 +2519,7 @@
             preserveHdr: selHdrMode.value !== 'sdr',
             precisionMode: chkPrecision.checked,
               hardwareDecoding: chkHardwareDecoding.checked,
+              gpu: selGpu.value,
               preserveHdr10plus: selHdrMode.value === 'hdr10plus',
             compatibilityMode: chkCompat.checked,
             preserveAv1: chkPreserveAv1.checked,

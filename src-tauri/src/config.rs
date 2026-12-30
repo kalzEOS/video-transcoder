@@ -20,6 +20,7 @@ pub struct AppConfig {
     pub post_countdown: u32,
     pub custom_command: String,
     pub custom_command_ready: bool,
+    pub gpu: String,
     pub video_codec: String, // "HEVC" | "H.264"
     pub target_bitrate: u32,
     pub qp_i: u32,
@@ -65,6 +66,7 @@ impl Default for AppConfig {
             post_countdown: 0,
             custom_command: String::new(),
             custom_command_ready: false,
+            gpu: String::new(),
             video_codec: "HEVC".to_string(),
             target_bitrate: 4,
             qp_i: 20,

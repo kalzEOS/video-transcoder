@@ -4,6 +4,7 @@ pub mod disk_monitor;
 pub mod encoder;
 pub mod events;
 pub mod ffmpeg;
+mod gpu;
 pub mod hdr10plus_pipeline;
 pub mod hevc_utils;
 mod keeps;
@@ -573,6 +574,7 @@ mod gui_commands {
         // Extract GUI-only fields before converting to BatchSettings
         let show_toast = settings.show_toast;
         let post_action = settings.post_action.clone();
+        let chosen_gpu = settings.gpu.clone();
         let post_countdown = settings.post_countdown;
         let overwrite = settings.overwrite;
 
@@ -675,7 +677,7 @@ mod gui_commands {
         // Spawn the encoding loop in the background
         let state_for_task = state_arc.clone();
         let app_for_task = app.clone();
-        let detected_encoders_for_task = {
+        let mut detected_encoders_for_task = {
             let ve = state_arc.detected_video_encoders.read().await;
             ve.clone()
         };
@@ -689,6 +691,12 @@ mod gui_commands {
         });
 
         tokio::spawn(async move {
+            gpu::apply(
+                &mut detected_encoders_for_task,
+                &chosen_gpu,
+                mapping_sink.as_ref(),
+            )
+            .await;
             let (done, failed, skipped, was_cancelled) = encoder::run_encode_loop(
                 mapping_sink.as_ref(),
                 batch_ctrl.as_ref(),
@@ -811,6 +819,11 @@ mod gui_commands {
             return custom_command::run(command.as_deref().unwrap_or_default());
         }
         encoder::execute_post_action(&action).await
+    }
+
+    #[tauri::command]
+    pub fn list_gpus() -> Vec<gpu::Card> {
+        gpu::cards()
     }
 
     /// "Delete source" was unticked mid-batch: delete nothing more.
@@ -943,6 +956,7 @@ pub fn run() {
             respond_fallback,
             execute_post_batch_action,
             keep_sources,
+            list_gpus,
             check_ffmpeg_available,
             get_ffmpeg_dir,
             download_ffmpeg,
