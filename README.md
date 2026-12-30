@@ -1,6 +1,8 @@
 # Video Transcoder
 
-**Video Transcoder** is a fork of [Honey, I Shrunk The Vids](https://github.com/obelisk-complex/video-transcoder-universal), developed by obelisk-complex and contributors. It builds on the original batch encoder with ongoing Linux/AMD GPU detection, HDR handling, and size-reporting improvements.
+**Video Transcoder** is a fork of [Honey, I Shrunk The Vids](https://github.com/obelisk-complex/video-transcoder-universal), developed by obelisk-complex and contributors. It builds on the original batch encoder with ongoing Linux/AMD GPU detection, HDR handling, and size-reporting improvements. 
+
+**This fork intentionally leaves out Dolby Vision support: re-encoding removes Dolby Vision data. If you need it, the original project (https://github.com/obelisk-complex/histv-universal) is a better choice.**
 
 A cross-platform batch video encoder that shrinks your video files to a target quality level. No need to babysit the queue or tweak settings per file - just pick a target bitrate, add your files, and hit start.
 
