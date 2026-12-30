@@ -15,7 +15,7 @@ function harness() {
     startBatch() { context.starts++; }, fetchQueue: async () => {}, renderQueue() {},
     document: { title: '', querySelector: () => null }, defaultTitle: 'HISTV',
     selectedRows: new Set(), chkAutoClear: { checked: false },
-    announceStatus() {}, updateBatchButtons() {},
+    announceStatus() {}, updateBatchButtons() {}, radioOutputMode: [],
     invoke: async () => {}, console,
     btnPause: element(), jobStatus: element(), statusCmd: element(), jobFile: element(),
     jobProgressText: element(), progressBar: element(), batchProgressBar: element(),

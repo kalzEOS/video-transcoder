@@ -14,6 +14,9 @@ impl EventSink for PipelineSink<'_> {
     fn processing_stage(&self, s: &str, m: &str, p: Option<f64>) {
         self.inner.processing_stage(s, m, p);
     }
+    fn keep_sources_requested(&self) -> bool {
+        self.inner.keep_sources_requested()
+    }
     fn log(&self, m: &str) {
         self.inner.log(m);
     }

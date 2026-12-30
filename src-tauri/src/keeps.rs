@@ -1,0 +1,188 @@
+//! What must survive into the new file before an original may be replaced or
+//! deleted: tracks, their names and languages, forced flags, audio channels,
+//! picture size, chapters and tags.
+
+use serde_json::Value;
+use std::sync::atomic::AtomicBool;
+
+/// Set when "Delete source" is unticked while a batch is running.
+pub static KEEP_SOURCES: AtomicBool = AtomicBool::new(false);
+
+/// Tags that describe the container or the encode rather than the video.
+fn technical(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    let key = key.split('-').next().unwrap_or_default();
+    matches!(
+        key,
+        "encoder"
+            | "major_brand"
+            | "minor_version"
+            | "compatible_brands"
+            | "handler_name"
+            | "vendor_id"
+            | "bps"
+            | "duration"
+            | "number_of_frames"
+            | "number_of_bytes"
+    ) || key.starts_with("_statistics")
+}
+
+fn tags(node: &Value) -> Vec<(String, String)> {
+    node["tags"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| !technical(key))
+        .filter_map(|(key, value)| {
+            let (key, value) = (key.to_ascii_lowercase(), value.as_str()?);
+            (!(key == "language" && value == "und")).then(|| (key, value.to_string()))
+        })
+        .collect()
+}
+
+fn streams<'a>(probe: &'a Value, kind: &str) -> Vec<&'a Value> {
+    probe["streams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["codec_type"] == kind && s["disposition"]["attached_pic"] != 1)
+        .collect()
+}
+
+/// The first thing the new file is missing, if any.
+fn loss(source: &Value, output: &Value) -> Option<String> {
+    for kind in ["video", "audio", "subtitle"] {
+        let (old, new) = (streams(source, kind), streams(output, kind));
+        if new.len() < old.len() {
+            return Some(format!("a {kind} track"));
+        }
+        for (number, (a, b)) in old.iter().zip(&new).enumerate() {
+            let track = format!("{kind} track {}", number + 1);
+            let kept = tags(b);
+            if let Some((key, _)) = tags(a)
+                .into_iter()
+                .find(|tag| matches!(tag.0.as_str(), "language" | "title") && !kept.contains(tag))
+            {
+                return Some(format!("the {key} of {track}"));
+            }
+            if a["disposition"]["forced"] == 1 && b["disposition"]["forced"] != 1 {
+                return Some(format!("the forced mark of {track}"));
+            }
+            if kind == "audio" && b["channels"].as_u64() < a["channels"].as_u64() {
+                return Some(format!("channels of {track}"));
+            }
+            // Odd sizes may be padded by one pixel; anything smaller is a loss.
+            if kind == "video"
+                && ["width", "height"]
+                    .iter()
+                    .any(|k| b[k].as_u64() < a[k].as_u64())
+            {
+                return Some("picture size".into());
+            }
+        }
+    }
+    let chapters = |p: &Value| -> Vec<Vec<(String, String)>> {
+        p["chapters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(tags)
+            .collect()
+    };
+    let (old, new) = (chapters(source), chapters(output));
+    if new.len() < old.len()
+        || old
+            .iter()
+            .zip(&new)
+            .any(|(a, b)| a.iter().any(|t| !b.contains(t)))
+    {
+        return Some("chapters".into());
+    }
+    let kept = tags(&output["format"]);
+    tags(&source["format"])
+        .into_iter()
+        .find(|tag| !kept.contains(tag))
+        .map(|(key, _)| format!("the \"{key}\" tag"))
+}
+
+async fn probe(path: &str) -> Result<Value, String> {
+    let result = crate::ffmpeg::ffprobe_command()
+        .args([
+            "-v",
+            "error",
+            "-show_streams",
+            "-show_chapters",
+            "-show_format",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|e| format!("Could not inspect '{path}': {e}"))?;
+    if !result.status.success() {
+        return Err(format!("Could not inspect '{path}'"));
+    }
+    serde_json::from_slice(&result.stdout).map_err(|e| e.to_string())
+}
+
+pub async fn verify(source: &str, output: &str) -> Result<(), String> {
+    match loss(&probe(source).await?, &probe(output).await?) {
+        None => Ok(()),
+        Some(what) => Err(format!(
+            "The new file is missing {what}, so the original is kept instead of replaced or deleted"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn file() -> Value {
+        json!({
+            "streams": [
+                {"codec_type": "video", "width": 1920, "height": 1080},
+                {"codec_type": "audio", "channels": 6,
+                 "tags": {"language": "fre", "title": "Commentary", "BPS-eng": "1"}},
+                {"codec_type": "subtitle", "disposition": {"forced": 1}}
+            ],
+            "chapters": [{"tags": {"title": "One"}}],
+            "format": {"tags": {"title": "My Film", "ENCODER": "old"}}
+        })
+    }
+
+    #[test]
+    fn technical_differences_and_tag_case_are_not_losses() {
+        let mut output = file();
+        output["format"]["tags"] = json!({"TITLE": "My Film", "encoder": "new"});
+        output["streams"][1]["tags"] = json!({"language": "fre", "title": "Commentary"});
+        assert_eq!(loss(&file(), &output), None);
+    }
+
+    #[test]
+    fn each_kind_of_loss_is_reported() {
+        let check = |change: fn(&mut Value), expected: &str| {
+            let mut output = file();
+            change(&mut output);
+            assert_eq!(loss(&file(), &output).as_deref(), Some(expected));
+        };
+        check(|o| o["streams"][0]["height"] = json!(1072), "picture size");
+        check(
+            |o| o["streams"][1]["channels"] = json!(2),
+            "channels of audio track 1",
+        );
+        check(
+            |o| o["streams"][1]["tags"]["language"] = json!("und"),
+            "the language of audio track 1",
+        );
+        check(
+            |o| o["streams"][2]["disposition"]["forced"] = json!(0),
+            "the forced mark of subtitle track 1",
+        );
+        check(|o| o["chapters"] = json!([]), "chapters");
+        check(|o| o["format"]["tags"] = json!({}), "the \"title\" tag");
+    }
+}

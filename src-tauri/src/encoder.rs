@@ -1414,6 +1414,8 @@ async fn handle_post_encode(
                 item_full_path.into(),
                 "-map".into(),
                 "0:v:0".into(),
+                "-map_metadata".into(),
+                "0".into(),
             ];
             remux_args.extend(audio_map);
 
@@ -1594,6 +1596,12 @@ async fn handle_post_encode(
                     .await
                 }
             };
+            let validation = match validation {
+                Ok(()) if is_replace_mode || settings.delete_source => {
+                    crate::keeps::verify(item_full_path, output_str).await
+                }
+                other => other,
+            };
             if let Err(reason) = validation {
                 if sink.cancellation_requested() {
                     return false;
@@ -1628,7 +1636,7 @@ async fn handle_post_encode(
             sink.queue_item_updated(idx, "Failed");
             return false;
         }
-        if is_replace_mode || settings.delete_source {
+        if is_replace_mode || (settings.delete_source && !sink.keep_sources_requested()) {
             if let Err(reason) = output_transaction.remove_source() {
                 sink.log(&format!(
                     "  WARNING: {reason}. Validated output installed at {final_output_str}"
@@ -3274,7 +3282,9 @@ pub async fn run_encode_loop(
                             Ok(()) => {
                                 if stale {
                                     sink.log("  WARNING: Source retained: it changed after it was copied");
-                                } else if destructive {
+                                } else if settings.output_mode == "replace"
+                                    || (settings.delete_source && !sink.keep_sources_requested())
+                                {
                                     if let Err(reason) = delivery.remove_source() {
                                         sink.log(&format!("  WARNING: {reason}"));
                                     }
@@ -3300,7 +3310,7 @@ pub async fn run_encode_loop(
                             }
                         }
                     } else {
-                        if settings.delete_source {
+                        if settings.delete_source && !sink.keep_sources_requested() {
                             if let Some(path) = &staged_source {
                                 let removed = if source_unchanged(path) {
                                     std::fs::remove_file(path).map_err(|e| e.to_string())
@@ -3647,6 +3657,7 @@ async fn run_ffmpeg_with_progress(
 
     // Poll for cancellation/pause while waiting for ffmpeg, and emit progress
     let mut last_progress_emit = std::time::Instant::now() - std::time::Duration::from_millis(500);
+    let mut watch = crate::stall::StallWatch::new(std::time::Instant::now());
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
@@ -3668,8 +3679,20 @@ async fn run_ffmpeg_with_progress(
             break;
         }
 
-        pause.set(ctx.batch_control.is_paused())?;
-        if ctx.batch_control.is_paused() {
+        let paused = ctx.batch_control.is_paused();
+        if watch.stalled(
+            progress.secs(),
+            progress.frames(),
+            paused,
+            std::time::Instant::now(),
+        ) {
+            ctx.sink
+                .log("  ERROR: FFmpeg made no progress for 10 minutes; stopping it");
+            let _ = child.kill().await;
+            break;
+        }
+        pause.set(paused)?;
+        if paused {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             continue;
         }
@@ -4199,6 +4222,9 @@ fn assemble_ffmpeg_args(parts: &FfmpegAssemblyParts<'_>) -> Vec<String> {
         parts.input_path.to_string(),
         "-map".into(),
         "0:v:0".into(),
+        // Without this FFmpeg drops the creation date from the new file.
+        "-map_metadata".into(),
+        "0".into(),
     ]);
 
     // Thread limit (0 = ffmpeg default / auto)
