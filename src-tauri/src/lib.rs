@@ -4,11 +4,14 @@ pub mod disk_monitor;
 pub mod encoder;
 pub mod events;
 pub mod ffmpeg;
+pub mod file_arg;
 mod gpu;
 pub mod gpu_drawing;
 pub mod hdr10plus_pipeline;
 pub mod hevc_utils;
 mod keeps;
+#[cfg(any(feature = "custom-protocol", test))]
+mod log_buffer;
 pub mod metadata_order;
 pub mod mkv_tags;
 mod output_integrity;
@@ -822,6 +825,15 @@ mod gui_commands {
         encoder::execute_post_action(&action).await
     }
 
+    /// Called once the page listens for `log`; replays the start-up lines.
+    #[tauri::command]
+    pub fn attach_log_listener(app: tauri::AppHandle) {
+        use tauri::Emitter;
+        crate::tauri_sink::LOG.attach(|line| {
+            let _ = app.emit("log", line);
+        });
+    }
+
     #[tauri::command]
     pub fn list_gpus() -> Vec<gpu::Card> {
         gpu::cards()
@@ -958,6 +970,7 @@ pub fn run() {
             execute_post_batch_action,
             keep_sources,
             list_gpus,
+            attach_log_listener,
             crate::gpu_drawing::commands::get_gpu_drawing,
             crate::gpu_drawing::commands::set_gpu_drawing,
             crate::gpu_drawing::commands::gpu_drawing_ready,

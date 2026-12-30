@@ -2962,9 +2962,10 @@
       });
 
       // Log messages
+      // Ask for the start-up lines only once something is listening for them.
       listen('log', (event) => {
         appendLog(event.payload);
-      });
+      }).then(() => invoke('attach_log_listener')).catch(console.warn);
 
       // ffmpeg stderr lines
       listen('ffmpeg-stderr', (event) => {

@@ -47,7 +47,7 @@ Available as a desktop app and a headless CLI for servers (see [CLI-README.md](C
 - **GPU encoding** - tests your GPU at startup and picks the fastest working encoder for each codec family (HEVC, H.264, AV1). Falls back to software automatically if the GPU encoder fails mid-file.
 - **QP / CRF quality modes** - two ways to control quality when files are below your target bitrate. QP gives predictable sizes; CRF gives better-looking results with less predictable sizes.
 - **Precision mode** - one checkbox for the best possible quality. Uses software encoding with smart analysis that adapts to your system's RAM. Tests a few short clips first to make sure it won't make the file bigger. Slower, but produces the smallest file that still looks great.
-- **VBR peak ceiling** - controls how much the bitrate can spike on action-heavy scenes (1.5x to 3x). Higher values look better on complex content.
+- **VBR peak ceiling** - controls how much the bitrate can spike on action-heavy scenes (1.5x to 4x). Higher values look better on complex content.
 - **Audio handling** - each audio track is handled separately. Tracks already below 640kbps are copied as-is. Tracks above the cap are re-encoded to the same codec at the cap. Codecs with no ffmpeg encoder (DTS, TrueHD) fall back to EAC3. Compatibility Mode forces AAC.
 - **HDR10 and bit depth** - Preserve compatible 8-bit/10-bit color properties and HDR10 signaling; optional HDR10+ preservation is available for supported sources (see below).
 - **Dolby Vision safety checks** - Dolby Vision metadata is **not preserved** during re-encoding. For compatible Profile 8.1 sources, the app can encode the HDR10 base layer instead; incompatible or unverified base layers are blocked from re-encoding.

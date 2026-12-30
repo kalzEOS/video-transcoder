@@ -1103,6 +1103,16 @@ pub struct BatchRequest {
     pub overwrite: bool,
 }
 
+/// A typed temporary folder, in a form FFmpeg cannot misread. Empty stays empty.
+fn custom_temp_folder(typed: String) -> String {
+    if typed.is_empty() {
+        return typed;
+    }
+    crate::file_arg::file_arg(std::path::Path::new(&typed))
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn batch_req_default_output_folder() -> String {
     "output".to_string()
 }
@@ -1175,7 +1185,7 @@ impl BatchRequest {
             preserve_av1: self.preserve_av1,
             force_local: self.force_local,
             temp_files_location: self.temp_files_location,
-            custom_temp_directory: self.custom_temp_directory,
+            custom_temp_directory: custom_temp_folder(self.custom_temp_directory),
         }
     }
 }
