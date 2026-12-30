@@ -1,0 +1,11 @@
+{
+  "name": "Fuchsia",
+  "colors": {
+    "success": "#4ade80",
+    "error": "#f87171",
+    "text": "#FFEAF4",
+    "surface": "#4A2039",
+    "background": "#160A12",
+    "primary": "#FF2D95"
+  }
+}

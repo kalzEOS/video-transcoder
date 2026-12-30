@@ -18,7 +18,7 @@
 
     // ── State ──────────────────────────────────────────────────────
 	let queueData = [];                // mirrors backend queue
-    let videoEncoders = [];            // EncoderInfo[]
+    let videoEncoders = window.encoderCache?.load() ?? []; // EncoderInfo[]
 	let batchWasCancelled = false;     // check if batch was user-cancelled
     let batchHadFailures = false;
     let themes = [];                   // Theme[]
@@ -143,15 +143,28 @@
       listenTauriEvents();
       setupCloseProtection();
 
+      // Draw for the encoders found last time; detection corrects this if needed.
+      if (videoEncoders.length) {
+        updateRcModeVisibility();
+        updateEncoderSummary();
+      }
+
+      // Saved settings are all in place: show them without animating into them.
+      const app = $('#app');
+      void app.offsetHeight;
+      app.classList.remove('starting');
+
       // In case encoder detection completed before listeners were ready
       const alreadyDone = await invoke('get_encoder_detection_status');
       if (alreadyDone) {
         try {
           const [ve] = await invoke('get_detected_encoders');
           videoEncoders = ve;
+          window.encoderCache?.save(ve);
           updateEncoderSummary();
           encoderDetectionDone = true;
           if (chkPrecision.checked) applyPrecisionMode();
+          updateRcModeVisibility();
           updateBatchButtons();
         } catch (e) {
           console.warn('Encoder fetch error:', e);
@@ -463,6 +476,7 @@
       STATUS_ICONS.done = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="${safeColour(derived['icon-done'])}" stroke-width="2.5"><path d="M5 13l4 4L19 7"/></svg>`;
       STATUS_ICONS.failed = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="${safeColour(derived['icon-failed'])}" stroke-width="2.5"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
       STATUS_ICONS.cancelled = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="${safeColour(derived['icon-cancelled'])}" stroke-width="2.5"><circle cx="12" cy="12" r="9"/><line x1="9" y1="9" x2="15" y2="15"/></svg>`;
+      window.themeCache?.save();
     }
 
     // ── Colour helper functions ──────────────────────────────────
@@ -1718,10 +1732,7 @@
     // advanced control switches the active profile to "Custom".
     function setupProfiles() {
       const profileList = $('#profile-list');
-      const advancedToggle = $('#advanced-toggle');
-      const advancedArrow = $('#advanced-arrow');
-      const settingsPanel = $('#settings-panel');
-      if (!profileList || !settingsPanel || !advancedToggle) return;
+      if (!profileList) return;
       const cards = Array.from(profileList.querySelectorAll('.profile-card'));
 
       // Profiles map to engine settings. QP is used (works on hardware and
@@ -1736,7 +1747,6 @@
       };
 
       let applying = false;
-      let advancedOpen = false;
 
       function setActiveCard(name) {
         for (const c of cards) {
@@ -1746,17 +1756,9 @@
         }
       }
 
-      function showAdvanced(open) {
-        advancedOpen = open;
-        settingsPanel.hidden = !open;
-        advancedToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-        if (advancedArrow) advancedArrow.innerHTML = open ? '&#x25BC;' : '&#x25B6;';
-      }
-
       function applyProfile(name) {
         if (name === 'custom') {
           setActiveCard('custom');
-          showAdvanced(true);
           try { localStorage.setItem('histv-profile', 'custom'); } catch (e) {}
           return;
         }
@@ -1794,7 +1796,6 @@
       for (const c of cards) {
         c.addEventListener('click', () => applyProfile(c.dataset.profile));
       }
-      advancedToggle.addEventListener('click', () => showAdvanced(!advancedOpen));
 
       // Editing any advanced control -> Custom (guarded against profile apply).
       for (const el of [numBitrate, numQpI, numQpP, numCrf, numThreads]) {
@@ -1844,7 +1845,9 @@
       } else {
         if (!chkPrecision.checked) {
           rowRcMode.style.display = 'none';
-          setRateControlMode('QP');
+          // A remembered encoder list may be stale: only a finished test
+          // changes the chosen mode.
+          if (encoderDetectionDone) setRateControlMode('QP');
         }
       }
     }
@@ -1905,7 +1908,7 @@
         const height = app.getBoundingClientRect().height;
         const chrome = panel.getBoundingClientRect().height - bottomPanelBody.getBoundingClientRect().height;
         // Reserve controls plus useful queue space, even on a small window.
-        const controls = ['#left-panel .panel-header', '#destination-bar', '#toolbar']
+        const controls = ['#top-bar', '#left-panel .panel-header', '#destination-bar', '#toolbar']
           .reduce((sum, selector) => sum + ($(selector)?.getBoundingClientRect().height || 0), 0);
         const max = Math.max(0, Math.floor(Math.min(height * 0.45, height - chrome - Math.max(260, controls + 100))));
         return { min: Math.min(80, max), max };
@@ -2914,6 +2917,7 @@
         try {
           const [ve] = await invoke('get_detected_encoders');
           videoEncoders = ve;
+          window.encoderCache?.save(ve);
           updateEncoderSummary();
         } catch (e) {
           encoderSummary.textContent = 'Encoder detection failed';

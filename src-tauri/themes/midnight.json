@@ -1,0 +1,12 @@
+{
+  "name": "Midnight",
+  "colors": {
+    "success": "#4ade80",
+    "error": "#f87171",
+    "text": "#EAF1FB",
+    "surface": "#1E3352",
+    "background": "#07111F",
+    "primary": "#0A84FF",
+    "text-on-primary": "#FFFFFF"
+  }
+}
