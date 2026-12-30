@@ -38,7 +38,11 @@ fn tags(node: &Value) -> Vec<(String, String)> {
         .flatten()
         .filter(|(key, _)| !technical(key))
         .filter_map(|(key, value)| {
-            let (key, value) = (key.to_ascii_lowercase(), value.as_str()?);
+            let (mut key, value) = (key.to_ascii_lowercase(), value.as_str()?);
+            // MP4 files a track's title under "name".
+            if key == "name" {
+                key = "title".into();
+            }
             (!(key == "language" && value == "und")).then(|| (key, value.to_string()))
         })
         .collect()
@@ -164,6 +168,13 @@ mod tests {
         let mut output = file();
         output["format"]["tags"] = json!({"TITLE": "My Film", "encoder": "new"});
         output["streams"][1]["tags"] = json!({"language": "fre", "title": "Commentary"});
+        assert_eq!(loss(&file(), &output), None);
+    }
+
+    #[test]
+    fn mp4_track_names_count_as_titles() {
+        let mut output = file();
+        output["streams"][1]["tags"] = json!({"language": "fre", "name": "Commentary"});
         assert_eq!(loss(&file(), &output), None);
     }
 
