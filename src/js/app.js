@@ -1646,8 +1646,8 @@
 
     function toggleCustomCommand() {
       const isNone = selPostAction.value === 'None';
-      rowCustomCmd.style.display = selPostAction.value === 'Custom Command' ? 'flex' : 'none';
-      rowCountdown.style.display = isNone ? 'none' : 'flex';
+      rowCustomCmd.classList.toggle('hidden', selPostAction.value !== 'Custom Command');
+      rowCountdown.classList.toggle('hidden', isNone);
     }
 
     function getOutputMode() {
@@ -1685,10 +1685,10 @@
       }
       if (mode === 'CRF') {
         rowQp.style.display = 'none';
-        rowCrf.style.display = 'flex';
+        rowCrf.classList.remove('hidden');
       } else {
         rowQp.style.display = 'flex';
-        rowCrf.style.display = 'none';
+        rowCrf.classList.add('hidden');
       }
     }
 

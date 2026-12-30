@@ -138,9 +138,7 @@ async fn probe(path: &str) -> Result<Value, String> {
 pub async fn verify(source: &str, output: &str) -> Result<(), String> {
     match loss(&probe(source).await?, &probe(output).await?) {
         None => Ok(()),
-        Some(what) => Err(format!(
-            "The new file is missing {what}, so the original is kept instead of replaced or deleted"
-        )),
+        Some(what) => Err(format!("The new file is missing {what}")),
     }
 }
 

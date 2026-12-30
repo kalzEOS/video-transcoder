@@ -1382,6 +1382,9 @@ async fn handle_post_encode(
         let audio_overhead = item_duration_secs * 500.0 * num_audio;
         let deadband = ((video_overhead + audio_overhead + 10_240.0) * 1.2) as u64;
 
+        // Reported only once the new file has passed its checks and is in place.
+        let mut encoded_size = None;
+
         if dst_size > src_size + deadband
             && src_size > 0
             && !is_image_source
@@ -1486,20 +1489,11 @@ async fn handle_post_encode(
                 }
             }
         } else {
-            sink.log(&format!(
-                "  Done → {} ({:.1}MB from {:.1}MB)",
-                final_output_str,
+            encoded_size = Some(format!(
+                "{:.1}MB from {:.1}MB",
                 dst_size as f64 / 1_000_000.0,
                 src_size as f64 / 1_000_000.0,
             ));
-            write_log(
-                log_writer,
-                &format!(
-                    "  Done: {:.1}MB from {:.1}MB",
-                    dst_size as f64 / 1_000_000.0,
-                    src_size as f64 / 1_000_000.0,
-                ),
-            );
         }
 
         // Patch stale MKV stream statistics tags with the actual values.
@@ -1561,7 +1555,7 @@ async fn handle_post_encode(
             let validation = match validation {
                 Err(reason) => Err(reason),
                 Ok(()) if source_damaged && (is_replace_mode || settings.delete_source) => {
-                    Err("Parts of the source could not be decoded, so it is kept instead of replaced or deleted".to_string())
+                    Err("Parts of the source could not be decoded".to_string())
                 }
                 Ok(()) => {
                     // Derive copy expectations from the same mapping policy as
@@ -1610,11 +1604,11 @@ async fn handle_post_encode(
                     return false;
                 }
                 sink.log(&format!(
-                    "  ERROR: Output rejected: {reason}. Source retained."
+                    "  ERROR: {reason}. Your original file was not changed."
                 ));
                 write_log(log_writer, &reason);
                 let recovery = match output_transaction.retain_failed_validation(&reason, metadata.is_some()) {
-                    Ok(path) => format!("  RECOVERY: Completed output preserved at {}. See validation-report.json in the same folder; validation failed, so this output is not approved for source replacement.", path.display()),
+                    Ok(path) => format!("  RECOVERY: Completed output preserved at {}. It failed the check, so it did not replace anything. Details are in validation-report.json in the same folder.", path.display()),
                     Err(error) => format!("  RECOVERY: {error}"),
                 };
                 sink.log(&recovery);
@@ -1638,6 +1632,10 @@ async fn handle_post_encode(
             queue[idx].status = QueueItemStatus::Failed;
             sink.queue_item_updated(idx, "Failed");
             return false;
+        }
+        if let Some(sizes) = encoded_size {
+            sink.log(&format!("  Done → {final_output_str} ({sizes})"));
+            write_log(log_writer, &format!("  Done: {sizes}"));
         }
         if is_replace_mode || (settings.delete_source && !sink.keep_sources_requested()) {
             if let Err(reason) = output_transaction.remove_source() {
