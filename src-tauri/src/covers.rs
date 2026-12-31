@@ -284,7 +284,12 @@ pub async fn carry(
             Some("bmp") if mkv => "png",
             Some("bmp") => "bmp",
             Some(other) if mkv => other,
-            other => return Err(format!("MP4 cannot hold a {} cover", other.unwrap_or("?"))),
+            other => {
+                // The others still go in; the keep-original check sees the loss.
+                let kind = other.unwrap_or("?");
+                sink.log(&format!("  WARNING: MP4 cannot hold a {kind} cover"));
+                continue;
+            }
         };
         let image = scratch.path().join(format!("cover{n}.{suffix}"));
         let mut args: Vec<OsString> = vec!["-i".into(), source.into()];
@@ -306,6 +311,10 @@ pub async fn carry(
         args.push(image.clone().into());
         ffmpeg(args, sink, paused).await?;
         images.push((image, cover));
+    }
+
+    if images.is_empty() {
+        return Ok(());
     }
 
     let rebuilt = scratch.path().join(format!("with-cover.{extension}"));
