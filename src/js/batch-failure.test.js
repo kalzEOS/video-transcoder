@@ -7,7 +7,7 @@ function harness() {
   const source = fs.readFileSync(__dirname + '/app.js', 'utf8');
   const listeners = {};
   const element = () => ({ textContent: '', style: {},
-    classList: { add() {}, remove() {} }, setAttribute() {} });
+    classList: { add() {}, remove() {}, contains: () => false }, setAttribute() {} });
   const context = vm.createContext({
     listen(name, handler) { listeners[name] = handler; },
     batchHadFailures: false, batchWasCancelled: false, batchRunning: true,
@@ -16,7 +16,9 @@ function harness() {
     document: { title: '', querySelector: () => null }, defaultTitle: 'HISTV',
     selectedRows: new Set(), chkAutoClear: { checked: false },
     announceStatus() {}, updateBatchButtons() {}, radioOutputMode: [],
-    invoke: async () => {}, console,
+    stopConfirm: { batchEnded() {} },
+    intake: { settled: async read => read() }, batchNumber: 0, contextMenu: element(), syncSelectAll() {},
+    invoke: async () => {}, console, $: () => element(),
     btnPause: element(), jobStatus: element(), statusCmd: element(), jobFile: element(),
     jobProgressText: element(), progressBar: element(), batchProgressBar: element(),
     progressBarContainer: element(), batchProgressBarContainer: element(),
@@ -57,6 +59,25 @@ test('successful batches still continue new files; manual restart clears failure
 test('user cancellation continues to block automatic continuation', async () => {
   const h = harness();
   h.context.batchWasCancelled = true;
+  await h.finish(0);
+  assert.equal(h.context.starts, 0);
+});
+
+test('a sync still waiting when another batch starts leaves it alone', async () => {
+  const h = harness();
+  await h.finish(0);
+  const starts = h.context.starts;
+  h.context.batchRunning = false;
+  h.context.intake = { settled: async read => { h.start(); h.context.batchRunning = false; h.context.batchWasCancelled = true; await read(); } };
+  await h.finish(0);
+  assert.equal(h.context.starts, starts);
+  assert.equal(h.context.batchWasCancelled, true);
+});
+
+test('a file added after the batch ended is not started by itself', async () => {
+  const h = harness();
+  h.context.queueData = [{ id: 'during', status: 'Pending' }];
+  h.context.intake = { settled: async read => { h.context.queueData.push({ id: 'later', status: 'Pending' }); await read(); } };
   await h.finish(0);
   assert.equal(h.context.starts, 0);
 });

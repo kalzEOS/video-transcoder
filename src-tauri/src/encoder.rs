@@ -269,6 +269,11 @@ pub enum EncodeDecision {
     },
 }
 
+/// Codecs that cannot be stream-copied into MKV/MP4 are always transcoded.
+fn is_copyable(video_codec: &str) -> bool {
+    !matches!(video_codec, "gif" | "apng" | "mjpeg" | "webp")
+}
+
 /// Determine the encoding strategy for a single file.
 ///
 /// This is a pure function with no I/O - it uses only the probed metadata
@@ -286,8 +291,7 @@ pub fn decide_encode_strategy(
     rc: &RateControlParams,
     peak_multiplier: f64,
 ) -> EncodeDecision {
-    // Codecs that cannot be stream-copied into MKV/MP4 - always transcode.
-    let is_copyable = !matches!(video_codec, "gif" | "apng" | "mjpeg" | "webp");
+    let is_copyable = is_copyable(video_codec);
     let is_already_target = video_codec == target_codec;
 
     if bitrate_mbps <= threshold || bitrate_mbps <= 0.0 {
@@ -1103,6 +1107,16 @@ pub struct BatchRequest {
     pub overwrite: bool,
 }
 
+/// A typed folder, in a form FFmpeg cannot misread. Empty stays empty.
+fn typed_folder(typed: String) -> String {
+    if typed.is_empty() {
+        return typed;
+    }
+    crate::file_arg::file_arg(std::path::Path::new(&typed))
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn batch_req_default_output_folder() -> String {
     "output".to_string()
 }
@@ -1145,7 +1159,7 @@ impl BatchRequest {
     /// used by the encode loop, applying any clamping rules.
     pub fn into_batch_settings(self) -> BatchSettings {
         BatchSettings {
-            output_folder: self.output_folder,
+            output_folder: typed_folder(self.output_folder),
             output_container: "auto".to_string(),
             output_mode: self.output_mode,
             threshold: self.target_bitrate,
@@ -1175,7 +1189,7 @@ impl BatchRequest {
             preserve_av1: self.preserve_av1,
             force_local: self.force_local,
             temp_files_location: self.temp_files_location,
-            custom_temp_directory: self.custom_temp_directory,
+            custom_temp_directory: typed_folder(self.custom_temp_directory),
         }
     }
 }
@@ -1310,6 +1324,18 @@ fn metadata_failure(
     false
 }
 
+/// Holds the caller while the batch is paused, so no file is replaced or
+/// deleted then. False if the batch was cancelled in the meantime.
+async fn resumed(control: &dyn BatchControl) -> bool {
+    while control.is_paused() {
+        if control.should_cancel_all() || control.should_cancel_current() {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    true
+}
+
 /// Post-encode processing: size check, HDR10 validation, MKV tag
 /// patching, and source replacement/deletion.
 ///
@@ -1338,6 +1364,7 @@ async fn handle_post_encode(
     source_damaged: bool,
     log_writer: &mut Option<std::io::BufWriter<std::fs::File>>,
     write_log: &(dyn Fn(&mut Option<std::io::BufWriter<std::fs::File>>, &str) + Send + Sync),
+    batch_control: &dyn BatchControl,
     sink: &dyn EventSink,
 ) -> bool {
     if sink.cancellation_requested() {
@@ -1388,6 +1415,7 @@ async fn handle_post_encode(
         if dst_size > src_size + deadband
             && src_size > 0
             && !is_image_source
+            && is_copyable(&queue[idx].probe.video_codec)
             && !is_copy
             && !tone_mapped
             && (!settings.compatibility_mode || queue[idx].probe.video_codec == "h264")
@@ -1419,7 +1447,7 @@ async fn handle_post_encode(
                 "-i".into(),
                 item_full_path.into(),
                 "-map".into(),
-                "0:v:0".into(),
+                "0:V:0".into(),
                 "-map_metadata".into(),
                 "0".into(),
             ];
@@ -1550,6 +1578,24 @@ async fn handle_post_encode(
         }
 
         if !is_image_source {
+            // A cover that cannot be added does not fail the encode: the
+            // keep-original check below protects the source.
+            if let Err(reason) = crate::covers::carry(
+                std::path::Path::new(item_full_path),
+                std::path::Path::new(output_str),
+                // The HDR10+ workspace already holds this job's disk space.
+                metadata.is_some().then_some(temp_parent),
+                sink,
+                &|| batch_control.is_paused(),
+            )
+            .await
+            {
+                if !sink.cancellation_requested() {
+                    let warning = format!("  WARNING: Cover art was not carried over: {reason}");
+                    sink.log(&warning);
+                    write_log(log_writer, &warning);
+                }
+            }
             let validation =
                 validate_encoded_output(&queue[idx].probe, output_str, tone_mapped, sink).await;
             let validation = match validation {
@@ -1595,7 +1641,7 @@ async fn handle_post_encode(
             };
             let validation = match validation {
                 Ok(()) if is_replace_mode || settings.delete_source => {
-                    crate::keeps::verify(item_full_path, output_str).await
+                    crate::keeps::verify(item_full_path, output_str, sink).await
                 }
                 other => other,
             };
@@ -1619,7 +1665,7 @@ async fn handle_post_encode(
             }
         }
 
-        if sink.cancellation_requested() {
+        if !resumed(batch_control).await || sink.cancellation_requested() {
             return false;
         }
         // Once the source replacement starts, finish the atomic commit before
@@ -1698,7 +1744,11 @@ async fn encode_single_file(
     let item_video_bitrate_mbps = queue[idx].probe.video_bitrate_mbps;
     let item_duration_secs = queue[idx].probe.duration_secs;
     let item_is_hdr = queue[idx].probe.is_hdr;
-    let is_image_source = matches!(item_video_codec.as_str(), "gif" | "apng" | "mjpeg" | "webp");
+    let is_image_source = crate::video_format::is_picture_file(
+        &item_video_codec,
+        &item_full_path,
+        !queue[idx].probe.audio_streams.is_empty() || queue[idx].probe.subtitle_stream_count > 0,
+    );
     let is_animated_webp =
         item_video_codec == "webp" && item_full_path.to_lowercase().ends_with(".webp");
 
@@ -1716,8 +1766,8 @@ async fn encode_single_file(
     // 12-bit and non-4:2:0 material must not be sent to an 8/10-bit 4:2:0
     // hardware surface. Keep the source precision on a compatible SW encoder.
     if source_format.bit_depth > 10
-        || source_format.pixel_format.starts_with("yuv422")
-        || source_format.pixel_format.starts_with("yuv444")
+        || source_format.pixel_format.contains("422")
+        || source_format.pixel_format.contains("444")
         || (source_format.bit_depth == 10 && resolved.codec_family == "h264")
     {
         resolved.encoder_name = software_fallback(&resolved.codec_family).into();
@@ -2196,11 +2246,16 @@ async fn encode_single_file(
         // Probe CRF viability with 3 x 10-second samples
         sink.log("  Precision mode: probing CRF viability...");
 
+        // The samples need the same padding as the real encode.
+        let mut sample_args = video_args.clone();
+        if source_format.pad_to_even {
+            sample_args.extend(["-vf".into(), crate::video_format::PAD_TO_EVEN.into()]);
+        }
         let probe_result = probe_crf_viability(
             &CrfProbeConfig {
                 input_path: &item_full_path,
                 duration_secs: item_duration_secs,
-                video_args: &video_args,
+                video_args: &sample_args,
                 pix_fmt: file_pix_fmt,
                 threads: settings.threads,
                 low_priority: settings.low_priority,
@@ -2328,6 +2383,7 @@ async fn encode_single_file(
 
     let exit_code: i32;
     let mut final_frame_count: Option<u64>;
+    let size_rejected;
 
     // ── Animated WebP: dedicated decode + encode pipeline ──
     let source_damaged = std::sync::atomic::AtomicBool::new(false);
@@ -2533,7 +2589,7 @@ async fn encode_single_file(
                     return EncodeFileResult::CancelledAll;
                 }
                 Ok(r) if r.was_cancelled_current => {
-                    sink.log("  Cancelled current file");
+                    sink.log("  Stopped current file");
                     write_log(log_writer, "  Cancelled");
                     queue[idx].status = QueueItemStatus::Cancelled;
                     sink.queue_item_updated(idx, "Cancelled");
@@ -2585,7 +2641,7 @@ async fn encode_single_file(
                     return EncodeFileResult::CancelledAll;
                 }
                 Ok(r) if r.was_cancelled_current => {
-                    sink.log("  Cancelled current file");
+                    sink.log("  Stopped current file");
                     write_log(log_writer, "  Cancelled");
                     if temp_output_file.exists() {
                         let _ = std::fs::remove_file(&temp_output_file);
@@ -2597,6 +2653,7 @@ async fn encode_single_file(
                 }
                 Ok(r) => {
                     exit_code = r.exit_code;
+                    size_rejected = r.size_rejected;
                     final_frame_count = Some(r.frame_count);
                 }
                 Err(e) => {
@@ -2630,7 +2687,7 @@ async fn encode_single_file(
                     return EncodeFileResult::CancelledAll;
                 }
                 Ok(r) if r.was_cancelled_current => {
-                    sink.log("  Cancelled current file");
+                    sink.log("  Stopped current file");
                     write_log(log_writer, "  Cancelled");
                     if temp_output_file.exists() {
                         let _ = std::fs::remove_file(&temp_output_file);
@@ -2642,6 +2699,7 @@ async fn encode_single_file(
                 }
                 Ok(r) => {
                     exit_code = r.exit_code;
+                    size_rejected = r.size_rejected;
                     final_frame_count = Some(r.frame_count);
                 }
                 Err(e) => {
@@ -2657,14 +2715,42 @@ async fn encode_single_file(
         let proc_duration = proc_start.elapsed();
         // Encoder failure fallback (#6 - use run_ffmpeg_with_progress)
         if exit_code != 0
-            && proc_duration.as_secs() < 30
+            // A size refusal is certain however long a pause made it take.
+            && (size_rejected || proc_duration.as_secs() < 30)
             && !matches!(decision, EncodeDecision::Copy)
             && *file_encoder != sw_fallback
-            && !batch_control.hw_fallback_offered()
+            && (size_rejected || !batch_control.hw_fallback_offered())
         {
-            batch_control.set_hw_fallback_offered();
-            sink.log(&format!("  HW encoder failed for {}", item_file_name));
-            let response = batch_control.fallback_prompt(&item_file_name);
+            // A picture too small for the card is not worth asking about, and
+            // does not use up the one question a real failure gets.
+            if size_rejected && batch_control.fallback_refused() {
+                let message =
+                    "  ERROR: Too small for the graphics card, and software encoding is turned off";
+                sink.log(message);
+                write_log(log_writer, message);
+                let _ = std::fs::remove_file(temp_output_file);
+                queue[idx].status = QueueItemStatus::Failed;
+                sink.queue_item_updated(idx, "Failed");
+                return EncodeFileResult::Failed;
+            }
+            let response = if size_rejected {
+                let message = "  Too small for the graphics card: using the processor instead";
+                sink.log(message);
+                write_log(log_writer, message);
+                "yes".into()
+            } else {
+                batch_control.set_hw_fallback_offered();
+                sink.log(&format!("  HW encoder failed for {}", item_file_name));
+                batch_control.fallback_prompt(&item_file_name)
+            };
+
+            // A skipped file must not count as a refusal, which stops the batch.
+            if batch_control.should_cancel_current() && !batch_control.should_cancel_all() {
+                let _ = std::fs::remove_file(temp_output_file);
+                queue[idx].status = QueueItemStatus::Cancelled;
+                sink.queue_item_updated(idx, "Cancelled");
+                return EncodeFileResult::CancelledCurrent;
+            }
 
             if response == "yes" {
                 sink.log(&format!(
@@ -2690,6 +2776,10 @@ async fn encode_single_file(
                             &target_bps.to_string(),
                             &peak_bps.to_string(),
                         ));
+                    }
+                    EncodeDecision::Crf { .. } => {
+                        sw_video_args = vec!["-c:v".into(), sw_fallback.clone()];
+                        sw_video_args.extend(crf_flags(&sw_fallback, crf_str, qi_str, qp_str));
                     }
                     _ => {
                         sw_video_args = vec!["-c:v".into(), sw_fallback.clone()];
@@ -2745,7 +2835,7 @@ async fn encode_single_file(
                         return EncodeFileResult::CancelledAll;
                     }
                     Ok(r) if r.was_cancelled_current => {
-                        sink.log("  Cancelled current file (during fallback)");
+                        sink.log("  Stopped current file (during fallback)");
                         write_log(log_writer, "  Cancelled (during fallback)");
                         if temp_output_file.exists() {
                             let _ = std::fs::remove_file(&temp_output_file);
@@ -2756,13 +2846,18 @@ async fn encode_single_file(
                         return EncodeFileResult::CancelledCurrent;
                     }
                     Ok(r) if r.exit_code != 0 => {
-                        sink.log("  ERROR: Software encoder also failed - stopping batch");
+                        sink.log("  ERROR: Software encoder also failed");
                         write_log(log_writer, "  ERROR: Software encoder also failed");
                         if temp_output_file.exists() {
                             let _ = std::fs::remove_file(&temp_output_file);
                         }
                         queue[idx].status = QueueItemStatus::Failed;
                         sink.queue_item_updated(idx, "Failed");
+                        if size_rejected {
+                            return EncodeFileResult::Failed;
+                        }
+                        sink.log("  Stopping batch due to encoder failure");
+                        write_log(log_writer, "  Batch stopped (encoder failure)");
                         return EncodeFileResult::FailedStop;
                     }
                     Err(e) => {
@@ -2770,6 +2865,11 @@ async fn encode_single_file(
                         write_log(log_writer, &format!("  ERROR: Fallback launch failed: {e}"));
                         queue[idx].status = QueueItemStatus::Failed;
                         sink.queue_item_updated(idx, "Failed");
+                        if size_rejected {
+                            return EncodeFileResult::Failed;
+                        }
+                        sink.log("  Stopping batch due to encoder failure");
+                        write_log(log_writer, "  Batch stopped (encoder failure)");
                         return EncodeFileResult::FailedStop;
                     }
                     Ok(r) => {
@@ -2827,6 +2927,7 @@ async fn encode_single_file(
         source_damaged.load(std::sync::atomic::Ordering::Relaxed),
         log_writer,
         write_log,
+        batch_control,
         sink,
     )
     .await;
@@ -3233,6 +3334,9 @@ pub async fn run_encode_loop(
                     .is_some_and(|stamp: &SourceStamp| stamp.unchanged(std::path::Path::new(path)))
             };
 
+            let probed = queue[idx].probe.video_format.clone();
+            queue[idx].probe.video_format =
+                probed.camera_layout(&queue[idx].probe.video_codec, settings.compatibility_mode);
             let result = encode_single_file(
                 idx,
                 queue,
@@ -3253,6 +3357,7 @@ pub async fn run_encode_loop(
                 batch_stderr_log.clone(),
             )
             .await;
+            queue[idx].probe.video_format = probed;
 
             match result {
                 EncodeFileResult::Done => {
@@ -3265,6 +3370,9 @@ pub async fn run_encode_loop(
                         // never overwritten or deleted.
                         let destructive =
                             settings.output_mode == "replace" || settings.delete_source;
+                        // Delivery can replace or delete the source too. A
+                        // cancel here is seen by the delivery itself.
+                        resumed(batch_control).await;
                         let stale = destructive
                             && staged_source
                                 .as_ref()
@@ -3283,8 +3391,10 @@ pub async fn run_encode_loop(
                             Ok(()) => {
                                 if stale {
                                     sink.log("  WARNING: Source retained: it changed after it was copied");
-                                } else if settings.output_mode == "replace"
-                                    || (settings.delete_source && !sink.keep_sources_requested())
+                                } else if resumed(batch_control).await
+                                    && (settings.output_mode == "replace"
+                                        || (settings.delete_source
+                                            && !sink.keep_sources_requested()))
                                 {
                                     if let Err(reason) = delivery.remove_source() {
                                         sink.log(&format!("  WARNING: {reason}"));
@@ -3299,6 +3409,25 @@ pub async fn run_encode_loop(
                                 sink.queue_item_updated(idx, "Done");
                                 done_count += 1;
                             }
+                            // Stopped by Skip or Cancel, which is not a failure.
+                            Err(_)
+                                if batch_control.should_cancel_all()
+                                    || batch_control.should_cancel_current() =>
+                            {
+                                sink.log(&format!(
+                                    "  Delivery stopped. Encoded file preserved at: {}",
+                                    local_output.display()
+                                ));
+                                if batch_control.should_cancel_all() {
+                                    queue[idx].status = QueueItemStatus::Cancelled;
+                                    sink.queue_item_updated(idx, "Cancelled");
+                                    was_cancelled = true;
+                                    break 'outer;
+                                }
+                                queue[idx].status = QueueItemStatus::Skipped;
+                                sink.queue_item_updated(idx, "Skipped");
+                                skip_count += 1;
+                            }
                             Err(reason) => {
                                 sink.log(&format!("  ERROR: Remote delivery failed: {reason}"));
                                 sink.log(&format!(
@@ -3311,7 +3440,10 @@ pub async fn run_encode_loop(
                             }
                         }
                     } else {
-                        if settings.delete_source && !sink.keep_sources_requested() {
+                        if settings.delete_source
+                            && resumed(batch_control).await
+                            && !sink.keep_sources_requested()
+                        {
                             if let Some(path) = &staged_source {
                                 let removed = if source_unchanged(path) {
                                     std::fs::remove_file(path).map_err(|e| e.to_string())
@@ -3334,6 +3466,12 @@ pub async fn run_encode_loop(
                 }
                 EncodeFileResult::Failed => fail_count += 1,
                 EncodeFileResult::Skipped => skip_count += 1,
+                // Stopped by Skip, not Cancel: say so on the row and in the totals.
+                EncodeFileResult::CancelledCurrent if !batch_control.should_cancel_all() => {
+                    queue[idx].status = QueueItemStatus::Skipped;
+                    sink.queue_item_updated(idx, "Skipped");
+                    skip_count += 1;
+                }
                 EncodeFileResult::CancelledCurrent => {}
                 EncodeFileResult::CancelledAll => {
                     was_cancelled = true;
@@ -3439,6 +3577,8 @@ struct FfmpegRunResult {
     was_cancelled_current: bool,
     was_cancelled_all: bool,
     frame_count: u64,
+    /// The graphics card refused the picture size.
+    size_rejected: bool,
 }
 
 async fn validate_encoded_output(
@@ -3471,7 +3611,11 @@ async fn validate_encoded_output(
     source
         .tracks
         .verify(&output.tracks, path.ends_with(".mp4"))?;
-    if (source.video_width, source.video_height) != (output.video_width, output.video_height) {
+    // Odd-sized Motion JPEG is padded by one pixel to be encodable.
+    let pad = |size: u32| size + u32::from(source.video_format.pad_to_even) * (size % 2);
+    if (pad(source.video_width), pad(source.video_height))
+        != (output.video_width, output.video_height)
+    {
         return Err(format!(
             "Frame dimensions changed: {}x{} -> {}x{}",
             source.video_width, source.video_height, output.video_width, output.video_height
@@ -3720,11 +3864,13 @@ async fn run_ffmpeg_with_progress(
         let _ = handle.join();
     }
     let exit_code = exit_status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+    let mut size_rejected = false;
     if exit_code != 0
         && !ctx.batch_control.should_cancel_current()
         && !ctx.batch_control.should_cancel_all()
     {
         let tail = progress.stderr_tail();
+        size_rejected = crate::hw_limits::too_small(&tail);
         ctx.sink
             .log(&format!("  FFmpeg failed (exit {exit_code}):\n{tail}"));
         ctx.sink.ffmpeg_stderr(&tail);
@@ -3753,6 +3899,7 @@ async fn run_ffmpeg_with_progress(
         was_cancelled_current: ctx.batch_control.should_cancel_current(),
         was_cancelled_all: ctx.batch_control.should_cancel_all(),
         frame_count: final_frames,
+        size_rejected,
     })
 }
 
@@ -3926,7 +4073,7 @@ pub async fn probe_crf_viability(
             "-i".into(),
             config.input_path.to_string(),
             "-map".into(),
-            "0:v:0".into(),
+            "0:V:0".into(),
             "-an".into(),
             "-sn".into(),
         ];
@@ -4222,7 +4369,7 @@ fn assemble_ffmpeg_args(parts: &FfmpegAssemblyParts<'_>) -> Vec<String> {
         "-i".into(),
         parts.input_path.to_string(),
         "-map".into(),
-        "0:v:0".into(),
+        "0:V:0".into(),
         // Without this FFmpeg drops the creation date from the new file.
         "-map_metadata".into(),
         "0".into(),

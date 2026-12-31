@@ -46,7 +46,7 @@
           <span class="ws-title">Your files</span>
           <span id="queue-summary" class="queue-summary"></span>
           <button class="btn btn-add" id="btn-add-files">Add files</button>
-          <button class="btn" id="btn-clear-all">Clear</button>
+          <button class="btn" id="btn-clear-all">Clear all</button>
         </div>
 
         <div id="queue-container">
@@ -178,13 +178,14 @@
             <div class="form-row">
               <label class="has-tooltip">VBR peak
                 <span class="tooltip-icon">?</span>
-                <span class="tooltip-text">Lets the encoder spend extra data on fast or detailed scenes so they don't look blocky. Higher = better action scenes; 1.5x is safest, 3x looks best.</span>
+                <span class="tooltip-text">Lets the encoder spend extra data on fast or detailed scenes so they don't look blocky. Higher = better action scenes; 1.5x is safest, 4x looks best.</span>
               </label>
               <div class="rc-toggle" id="peak-toggle" role="group" aria-label="VBR peak multiplier">
                 <button type="button" class="active" aria-pressed="true" data-peak="1.5">1.5x</button>
                 <button type="button" aria-pressed="false" data-peak="2">2x</button>
                 <button type="button" aria-pressed="false" data-peak="2.5">2.5x</button>
                 <button type="button" aria-pressed="false" data-peak="3">3x</button>
+                <button type="button" aria-pressed="false" data-peak="4">4x</button>
               </div>
             </div>
 
@@ -308,19 +309,42 @@
     </footer>
 
     <!-- ═══ Context menu ═══ -->
-    <div id="context-menu" role="menu">
-      <button class="ctx-item" id="ctx-requeue-selected" role="menuitem">Re-queue selected</button>
-      <button class="ctx-item" id="ctx-requeue-all" role="menuitem">Re-queue all</button>
-      <div class="ctx-separator" role="separator"></div>
-      <button class="ctx-item" id="ctx-remove-selected" role="menuitem">Remove selected</button>
-      <button class="ctx-item" id="ctx-clear-completed" role="menuitem">Clear completed</button>
-      <button class="ctx-item" id="ctx-clear-all" role="menuitem">Clear all</button>
-      <div class="ctx-separator" role="separator"></div>
-      <button class="ctx-item" id="ctx-open-source" role="menuitem">Open source file</button>
-      <button class="ctx-item" id="ctx-reveal-source" role="menuitem">Reveal in file manager</button>
-      <div class="ctx-separator" role="separator"></div>
-      <button class="ctx-item" id="ctx-repair-tags" role="menuitem">Repair MKV tags</button>
-      <button class="ctx-item" id="ctx-deep-repair" role="menuitem" title="Scans audio and subtitle streams to compute exact byte counts, then derives the video bitrate by subtraction. Also counts video frames. Use for files with severely corrupted metadata.">Deep repair MKV tags</button>
+    <div id="context-menu" role="menu" tabindex="-1">
+      <div class="ctx-header" id="ctx-header"></div>
+      <div class="ctx-group">
+        <button class="ctx-item" id="ctx-open-source" role="menuitem">Play source video</button>
+        <button class="ctx-item" id="ctx-reveal-source" role="menuitem">Show in folder</button>
+      </div>
+      <div class="ctx-group">
+        <button class="ctx-item" id="ctx-requeue-selected" role="menuitem">Re-queue</button>
+        <button class="ctx-item" id="ctx-remove-selected" role="menuitem">Remove from list</button>
+      </div>
+      <div class="ctx-group">
+        <button class="ctx-item" id="ctx-repair-tags" role="menuitem">Repair MKV tags</button>
+        <button class="ctx-item" id="ctx-deep-repair" role="menuitem" title="Scans audio and subtitle streams to compute exact byte counts, then derives the video bitrate by subtraction. Also counts video frames. Use for files with severely corrupted metadata.">Deep repair MKV tags</button>
+      </div>
+      <div class="ctx-group">
+        <button class="ctx-item" id="ctx-requeue-all" role="menuitem">Re-queue all</button>
+        <button class="ctx-item" id="ctx-clear-completed" role="menuitem">Clear completed</button>
+        <button class="ctx-item" id="ctx-clear-all" role="menuitem">Clear all</button>
+      </div>
+    </div>
+
+    <!-- ═══ Modal: Why a file failed ═══ -->
+    <div class="modal-overlay" id="modal-failure" role="dialog" aria-modal="true" aria-labelledby="failure-title">
+      <div class="modal-box">
+        <div class="modal-title" id="failure-title"></div>
+        <div class="modal-body">
+          <p id="failure-message"></p>
+          <p id="failure-tip"></p>
+          <p id="failure-detail" class="failure-detail"></p>
+          <p>&#10003; The app did not change your original file.</p>
+        </div>
+        <div class="modal-buttons">
+          <button class="btn" id="failure-log">Show log</button>
+          <button class="btn btn-primary" id="failure-ok">OK</button>
+        </div>
+      </div>
     </div>
 
     <!-- ═══ Modal: Settings (set once) ═══ -->
@@ -433,6 +457,18 @@
           </div>
         </div>
         <div class="modal-buttons"><button type="button" class="btn btn-primary" id="settings-close">Done</button></div>
+      </div>
+    </div>
+
+    <!-- ═══ Modal: Skip / Cancel confirmation ═══ -->
+    <div class="modal-overlay" id="modal-stop-confirm" role="dialog" aria-modal="true" aria-labelledby="stop-confirm-title">
+      <div class="modal-box">
+        <div class="modal-title" id="stop-confirm-title"></div>
+        <div class="modal-body" id="stop-confirm-body"></div>
+        <div class="modal-buttons">
+          <button class="btn" id="stop-confirm-no">Keep Encoding</button>
+          <button class="btn btn-primary" id="stop-confirm-yes"></button>
+        </div>
       </div>
     </div>
 
@@ -571,6 +607,12 @@
 
   <script src="js/hdr-options.js"></script>
   <script src="js/destructive-confirm.js"></script>
+  <script src="js/stop-confirm.js"></script>
+  <script src="js/context-menu.js"></script>
+  <script src="js/keep-statuses.js"></script>
+  <script src="js/pending-work.js"></script>
+  <script src="js/system-theme.js"></script>
+  <script src="js/failure-reasons.js"></script>
   <script src="js/custom-command.js"></script>
   <script src="js/queue-columns.js"></script>
   <script src="js/encoder-cache.js"></script>

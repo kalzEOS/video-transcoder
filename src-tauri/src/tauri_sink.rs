@@ -75,6 +75,9 @@ impl TauriSink {
     }
 }
 
+/// Start-up lines wait here until the page is listening.
+pub(crate) static LOG: crate::log_buffer::LogBuffer = crate::log_buffer::LogBuffer::new();
+
 impl EventSink for TauriSink {
     fn processing_stage(&self, stage: &str, message: &str, percent: Option<f64>) {
         let _ = self.app.emit(
@@ -88,7 +91,9 @@ impl EventSink for TauriSink {
         crate::keeps::KEEP_SOURCES.load(std::sync::atomic::Ordering::Relaxed)
     }
     fn log(&self, message: &str) {
-        let _ = self.app.emit("log", message);
+        LOG.log(message, |line| {
+            let _ = self.app.emit("log", line);
+        });
     }
 
     fn file_progress(&self, percent: f64, time_secs: f64, total_secs: f64, pass: Option<(u8, u8)>) {

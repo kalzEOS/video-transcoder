@@ -12,12 +12,20 @@ test('table width is the sum of the persisted column widths', () => {
   assert.equal(totalWidth(widths), 1326);
 });
 
-test('the old default name column is widened once, chosen widths are kept', () => {
+test('the name column takes the spare room until a width is chosen for it', () => {
+  const { shownWidths } = require('./queue-columns.js');
+  const auto = [36, 0, 90, 140];
+  assert.deepEqual(shownWidths(auto, 1000), [36, 734, 90, 140]);
+  assert.equal(shownWidths(auto, 300)[1], 220);
+  assert.equal(auto[1], 0);
+  const chosen = [36, 500, 90, 140];
+  assert.deepEqual(shownWidths(chosen, 300), chosen);
+});
+
+test('saved widths are kept, including an unchosen name column', () => {
   const { readWidths } = require('./queue-columns.js');
-  const storage = (data) => ({ getItem: (key) => data[key] ?? null });
-  const v1 = 'histv.queueColumnWidths.v1';
-  const v2 = 'histv.queueColumnWidths.v2';
-  assert.equal(readWidths(3, storage({ [v1]: '[36,280,110]' }))[1], 420);
-  assert.equal(readWidths(3, storage({ [v1]: '[36,333,110]' }))[1], 333);
-  assert.equal(readWidths(3, storage({ [v1]: '[36,333,110]', [v2]: '[36,280,110]' }))[1], 280);
+  const storage = (value) => ({ getItem: (key) => (key === 'histv.queueColumnWidths.v3' ? value : null) });
+  assert.deepEqual(readWidths(3, storage('[36,0,110]')), [36, 0, 110]);
+  assert.deepEqual(readWidths(3, storage('[36,333,10]')), [36, 333, 70]);
+  assert.equal(readWidths(3, storage(null))[1], 0);
 });

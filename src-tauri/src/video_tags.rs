@@ -5,7 +5,9 @@ use serde_json::Value;
 
 fn video(probe: &Value) -> Option<&Value> {
     let streams = probe["streams"].as_array()?;
-    streams.iter().find(|s| s["codec_type"] == "video")
+    streams
+        .iter()
+        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
 }
 
 /// Explicit values, because `-map_metadata:s` would stop FFmpeg copying the

@@ -346,7 +346,7 @@ pub async fn inject_hdr10plus(
         "-i",
         &encoded_path.to_string_lossy(),
         "-map",
-        "0:v:0",
+        "0:V:0",
         "-map",
         "1:a?",
         "-map",

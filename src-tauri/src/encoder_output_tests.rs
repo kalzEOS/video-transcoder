@@ -215,7 +215,8 @@ async fn cancellation_preserves_existing_destination() {
         None,
     )
     .await;
-    assert_eq!(queue[0].status, QueueItemStatus::Cancelled);
+    // Only the current file was stopped, which is what Skip does.
+    assert_eq!(queue[0].status, QueueItemStatus::Skipped);
     assert_eq!(std::fs::read(source).unwrap(), original);
     assert_eq!(
         std::fs::read(output).unwrap(),
@@ -476,6 +477,7 @@ async fn final_validation_failure_keeps_completed_encode_after_transaction_drop(
         false,
         &mut None,
         &|_, _| {},
+        &crate::test_helpers::NoopBatchControl,
         &sink,
     )
     .await;
@@ -583,6 +585,7 @@ async fn completed_attempt_with_missing_static_hdr_does_not_retry() {
             false,
             &mut None,
             &|_, _| {},
+            &crate::test_helpers::NoopBatchControl,
             &sink,
         )
         .await

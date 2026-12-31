@@ -778,7 +778,7 @@ async fn count_frames_with_progress(
 
     let mut cmd = crate::ffmpeg::ffmpeg_command();
     cmd.args([
-        "-v", "error", "-stats", "-i", &path_str, "-map", "0:v:0", "-c", "copy", "-f", "null", "-",
+        "-v", "error", "-stats", "-i", &path_str, "-map", "0:V:0", "-c", "copy", "-f", "null", "-",
     ])
     .stdin(std::process::Stdio::null())
     .stdout(std::process::Stdio::null())

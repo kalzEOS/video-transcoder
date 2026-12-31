@@ -1,8 +1,10 @@
 //! What must survive into the new file before an original may be replaced or
 //! deleted: tracks, their names and languages, forced flags, audio channels,
-//! picture size, chapters and tags.
+//! picture size, chapters, cover art and tags.
 
+use crate::events::EventSink;
 use serde_json::Value;
+use std::process::Stdio;
 use std::sync::atomic::AtomicBool;
 
 /// Set when "Delete source" is unticked while a batch is running.
@@ -89,6 +91,12 @@ fn loss(source: &Value, output: &Value) -> Option<String> {
             }
         }
     }
+    if crate::covers::count(output) < crate::covers::count(source) {
+        return Some("the cover art".into());
+    }
+    if !crate::covers::details_kept(source, output) {
+        return Some("the details written on the cover art".into());
+    }
     let chapters = |p: &Value| -> Vec<Vec<(String, String)>> {
         p["chapters"]
             .as_array()
@@ -113,8 +121,8 @@ fn loss(source: &Value, output: &Value) -> Option<String> {
         .map(|(key, _)| format!("the \"{key}\" tag"))
 }
 
-async fn probe(path: &str) -> Result<Value, String> {
-    let result = crate::ffmpeg::ffprobe_command()
+async fn probe(path: &str, sink: &dyn EventSink) -> Result<Value, String> {
+    let child = crate::ffmpeg::ffprobe_command()
         .args([
             "-v",
             "error",
@@ -126,7 +134,12 @@ async fn probe(path: &str) -> Result<Value, String> {
         ])
         .arg(path)
         .kill_on_drop(true)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not inspect '{path}': {e}"))?;
+    // Stops waiting on a stalled drive when the batch is cancelled.
+    let result = crate::pipeline_progress::capture_output(child, sink)
         .await
         .map_err(|e| format!("Could not inspect '{path}': {e}"))?;
     if !result.status.success() {
@@ -135,8 +148,8 @@ async fn probe(path: &str) -> Result<Value, String> {
     serde_json::from_slice(&result.stdout).map_err(|e| e.to_string())
 }
 
-pub async fn verify(source: &str, output: &str) -> Result<(), String> {
-    match loss(&probe(source).await?, &probe(output).await?) {
+pub async fn verify(source: &str, output: &str, sink: &dyn EventSink) -> Result<(), String> {
+    match loss(&probe(source, sink).await?, &probe(output, sink).await?) {
         None => Ok(()),
         Some(what) => Err(format!("The new file is missing {what}")),
     }
@@ -159,6 +172,23 @@ mod tests {
             "format": {"tags": {"title": "My Film", "ENCODER": "old",
                                  "com.android.version": "14"}}
         })
+    }
+
+    #[test]
+    fn a_cover_that_lost_its_credit_is_a_loss() {
+        let cover = |tags: Value| {
+            let mut probe = file();
+            probe["streams"].as_array_mut().unwrap().push(json!({
+                "codec_type": "video", "disposition": {"attached_pic": 1}, "tags": tags
+            }));
+            probe
+        };
+        let credited = cover(json!({"filename": "cover.jpg", "title": "Art by A"}));
+        assert_eq!(loss(&credited, &credited), None);
+        assert_eq!(
+            loss(&credited, &cover(json!({"filename": "cover.jpg"}))).as_deref(),
+            Some("the details written on the cover art")
+        );
     }
 
     #[test]
@@ -197,6 +227,14 @@ mod tests {
             "the forced mark of subtitle track 1",
         );
         check(|o| o["chapters"] = json!([]), "chapters");
+
+        let mut with_cover = file();
+        with_cover["streams"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"codec_type": "video", "disposition": {"attached_pic": 1}}));
+        assert_eq!(loss(&with_cover, &file()).as_deref(), Some("the cover art"));
+        assert_eq!(loss(&with_cover, &with_cover), None);
         check(|o| o["format"]["tags"] = json!({}), "the \"title\" tag");
     }
 }

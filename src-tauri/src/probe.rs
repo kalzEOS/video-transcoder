@@ -237,7 +237,10 @@ async fn probe_file_mode(
                 subtitle_stream_count += 1;
             }
 
-            if codec_type == "video" && video_codec.is_empty() {
+            if codec_type == "video"
+                && s["disposition"]["attached_pic"] != 1
+                && video_codec.is_empty()
+            {
                 video_format = crate::video_format::VideoFormat::from_stream(s);
                 // First video stream
 
@@ -367,7 +370,9 @@ async fn probe_file_mode(
             // Tier 2: video stream "duration" field
             streams.and_then(|arr| {
                 arr.iter().find_map(|s| {
-                    if s["codec_type"].as_str().unwrap_or("") == "video" {
+                    if s["codec_type"].as_str().unwrap_or("") == "video"
+                        && s["disposition"]["attached_pic"] != 1
+                    {
                         s["duration"].as_str().and_then(parse_numeric)
                     } else {
                         None
@@ -456,7 +461,7 @@ async fn probe_file_mode(
             "-v",
             "error",
             "-select_streams",
-            "v:0",
+            "V:0",
             "-read_intervals",
             "%+#24",
             "-show_frames",
@@ -565,7 +570,7 @@ async fn packet_scan_duration(file_path: &str, sink: &dyn EventSink) -> f64 {
             "-v",
             "error",
             "-select_streams",
-            "v:0",
+            "V:0",
             "-read_intervals",
             "99999%+#1",
             "-show_entries",
@@ -628,7 +633,7 @@ async fn packet_count_bitrate(file_path: &str, sink: &dyn EventSink) -> f64 {
             "-v",
             "error",
             "-select_streams",
-            "v:0",
+            "V:0",
             "-show_entries",
             "packet=size",
             "-of",
@@ -658,7 +663,7 @@ async fn packet_count_bitrate(file_path: &str, sink: &dyn EventSink) -> f64 {
             "-v",
             "error",
             "-select_streams",
-            "v:0",
+            "V:0",
             "-show_entries",
             "stream=duration",
             "-show_entries",
