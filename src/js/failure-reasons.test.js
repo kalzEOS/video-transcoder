@@ -37,6 +37,11 @@ test('the cause decides the advice, not the step it happened in', () => {
   assert.strictEqual(explainFailure('  ERROR: The new file is missing picture size.').tip, '');
 });
 
+test('a failed check of the packets does not blame the original', () => {
+  const reason = explainFailure('  ERROR: Packet validation failed: bad packet');
+  assert.doesNotMatch(reason.message, /damaged|original/);
+});
+
 test('one error covers every file it fails', () => {
   const log = createFailureLog();
   log.line('  ERROR: Cannot prepare staging: nope');
