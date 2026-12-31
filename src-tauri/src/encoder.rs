@@ -1103,8 +1103,8 @@ pub struct BatchRequest {
     pub overwrite: bool,
 }
 
-/// A typed temporary folder, in a form FFmpeg cannot misread. Empty stays empty.
-fn custom_temp_folder(typed: String) -> String {
+/// A typed folder, in a form FFmpeg cannot misread. Empty stays empty.
+fn typed_folder(typed: String) -> String {
     if typed.is_empty() {
         return typed;
     }
@@ -1155,7 +1155,7 @@ impl BatchRequest {
     /// used by the encode loop, applying any clamping rules.
     pub fn into_batch_settings(self) -> BatchSettings {
         BatchSettings {
-            output_folder: self.output_folder,
+            output_folder: typed_folder(self.output_folder),
             output_container: "auto".to_string(),
             output_mode: self.output_mode,
             threshold: self.target_bitrate,
@@ -1185,7 +1185,7 @@ impl BatchRequest {
             preserve_av1: self.preserve_av1,
             force_local: self.force_local,
             temp_files_location: self.temp_files_location,
-            custom_temp_directory: custom_temp_folder(self.custom_temp_directory),
+            custom_temp_directory: typed_folder(self.custom_temp_directory),
         }
     }
 }
