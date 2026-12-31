@@ -1324,6 +1324,19 @@ fn metadata_failure(
     false
 }
 
+
+/// Holds the caller while the batch is paused, so no file is replaced or
+/// deleted then. False if the batch was cancelled in the meantime.
+async fn resumed(control: &dyn BatchControl) -> bool {
+    while control.is_paused() {
+        if control.should_cancel_all() || control.should_cancel_current() {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    true
+}
+
 /// Post-encode processing: size check, HDR10 validation, MKV tag
 /// patching, and source replacement/deletion.
 ///
@@ -1653,7 +1666,7 @@ async fn handle_post_encode(
             }
         }
 
-        if sink.cancellation_requested() {
+        if !resumed(batch_control).await || sink.cancellation_requested() {
             return false;
         }
         // Once the source replacement starts, finish the atomic commit before
@@ -3349,6 +3362,9 @@ pub async fn run_encode_loop(
                         // never overwritten or deleted.
                         let destructive =
                             settings.output_mode == "replace" || settings.delete_source;
+                        // Delivery can replace or delete the source too. A
+                        // cancel here is seen by the delivery itself.
+                        resumed(batch_control).await;
                         let stale = destructive
                             && staged_source
                                 .as_ref()
