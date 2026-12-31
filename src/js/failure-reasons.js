@@ -27,7 +27,7 @@ const FAILURES = [
   [/source bit depth/i, 'The app cannot tell how much color detail this video has, so it did not risk reducing it.'],
   [/missing the "(.+)" tag/i, m => `The new file would have lost some information stored in the original (the "${m[1]}" tag).`,
     MKV_TIP],
-  [/new file is missing (the cover art|the title of .+?)(?:\.|$)/i, m => `The new file would have lost ${m[1]}.`, MKV_TIP],
+  [/new file is missing (the cover art|the details written on the cover art|the title of .+?)(?:\.|$)/i, m => `The new file would have lost ${m[1]}.`, MKV_TIP],
   [/new file is missing (.+?)(?:\.|$)/i, m => `The new file would have lost ${m[1]}.`],
   [/MP4 cannot|to MP4 timed text/i, 'MP4 cannot hold everything in this file, such as some subtitles or fonts.',
     'Choose MKV.'],

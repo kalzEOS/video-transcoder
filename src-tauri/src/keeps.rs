@@ -92,6 +92,9 @@ fn loss(source: &Value, output: &Value) -> Option<String> {
     if crate::covers::count(output) < crate::covers::count(source) {
         return Some("the cover art".into());
     }
+    if !crate::covers::details_kept(source, output) {
+        return Some("the details written on the cover art".into());
+    }
     let chapters = |p: &Value| -> Vec<Vec<(String, String)>> {
         p["chapters"]
             .as_array()
@@ -162,6 +165,23 @@ mod tests {
             "format": {"tags": {"title": "My Film", "ENCODER": "old",
                                  "com.android.version": "14"}}
         })
+    }
+
+    #[test]
+    fn a_cover_that_lost_its_credit_is_a_loss() {
+        let cover = |tags: Value| {
+            let mut probe = file();
+            probe["streams"].as_array_mut().unwrap().push(json!({
+                "codec_type": "video", "disposition": {"attached_pic": 1}, "tags": tags
+            }));
+            probe
+        };
+        let credited = cover(json!({"filename": "cover.jpg", "title": "Art by A"}));
+        assert_eq!(loss(&credited, &credited), None);
+        assert_eq!(
+            loss(&credited, &cover(json!({"filename": "cover.jpg"}))).as_deref(),
+            Some("the details written on the cover art")
+        );
     }
 
     #[test]

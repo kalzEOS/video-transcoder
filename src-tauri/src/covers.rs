@@ -116,6 +116,13 @@ fn attach_args(
                 format!("-metadata:s:t:{at}").into(),
                 format!("filename={name}").into(),
             ]);
+            // Anything else written on the cover, such as who made the art.
+            for (key, value) in details(cover) {
+                args.extend([
+                    format!("-metadata:s:t:{at}").into(),
+                    format!("{key}={value}").into(),
+                ]);
+            }
         }
         return args;
     }
@@ -162,6 +169,39 @@ fn attach_args(
 
 /// Whether the batch is paused right now.
 type Paused<'a> = &'a (dyn Fn() -> bool + Sync);
+
+/// What someone wrote on a cover, beside its file name and picture type.
+pub fn details(cover: &Value) -> impl Iterator<Item = (&String, &str)> {
+    cover["tags"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| {
+            !matches!(
+                key.to_ascii_lowercase().as_str(),
+                "filename" | "mimetype" | "handler_name" | "vendor_id" | "language"
+            )
+        })
+        .filter_map(|(key, value)| Some((key, value.as_str()?)))
+}
+
+/// Whether every source cover's details are on some cover of the output.
+pub fn details_kept(source: &Value, output: &Value) -> bool {
+    let covers = |probe: &Value| -> Vec<Vec<(String, String)>> {
+        streams(probe)
+            .filter(|s| is_cover(s))
+            .map(|s| {
+                details(s)
+                    .map(|(key, value)| (key.to_ascii_lowercase(), value.to_string()))
+                    .collect()
+            })
+            .collect()
+    };
+    let new = covers(output);
+    covers(source)
+        .iter()
+        .all(|old| new.iter().any(|new| old.iter().all(|t| new.contains(t))))
+}
 
 /// Runs a command to completion, holding it while the batch is paused and
 /// stopping it if the batch is cancelled.
