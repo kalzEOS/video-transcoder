@@ -3299,6 +3299,7 @@
 
       // Overwrite prompt from backend
       listen('overwrite-prompt', (event) => {
+        stopConfirm.interrupted();
         const filename = event.payload;
         $('#overwrite-body').textContent = `Output file already exists:\n${filename}\n\nOverwrite?`;
         const owModal = $('#modal-overwrite');
@@ -3309,6 +3310,7 @@
 
       // Fallback prompt from backend
       listen('fallback-prompt', (event) => {
+        stopConfirm.interrupted();
         const filename = event.payload;
         $('#fallback-body').textContent =
           `Hardware encoder failed for "${filename}".\nFall back to software encoding for this file and continue?`;

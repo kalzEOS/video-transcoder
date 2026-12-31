@@ -27,6 +27,14 @@ test('a skip question is withdrawn when the next file starts', async () => {
   assert.strictEqual(hidden(), 1);
 });
 
+test('a question from the app withdraws either one', async () => {
+  const { confirm, hidden } = setup();
+  const cancel = confirm.ask('cancel');
+  confirm.interrupted();
+  assert.strictEqual(await cancel, false);
+  assert.strictEqual(hidden(), 1);
+});
+
 test('a cancel question stays open across files and closes with the batch', async () => {
   const { confirm, shown, hidden } = setup();
   const cancel = confirm.ask('cancel');

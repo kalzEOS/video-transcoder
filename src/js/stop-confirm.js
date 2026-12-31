@@ -25,6 +25,8 @@ function createStopConfirm(show, hide) {
       });
     },
     answer,
+    // The app has its own question: this one must not sit under it.
+    interrupted() { answer(false); },
     // "Skip" meant the file that was encoding when it was asked, not the next.
     fileChanged() { if (pending?.kind === 'skip') answer(false); },
     // True if the batch ran out while Cancel was still being asked about.
