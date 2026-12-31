@@ -2744,6 +2744,14 @@ async fn encode_single_file(
                 batch_control.fallback_prompt(&item_file_name)
             };
 
+            // A skipped file must not count as a refusal, which stops the batch.
+            if batch_control.should_cancel_current() && !batch_control.should_cancel_all() {
+                let _ = std::fs::remove_file(temp_output_file);
+                queue[idx].status = QueueItemStatus::Cancelled;
+                sink.queue_item_updated(idx, "Cancelled");
+                return EncodeFileResult::CancelledCurrent;
+            }
+
             if response == "yes" {
                 sink.log(&format!(
                     "  Falling back to software encoder ({})...",

@@ -117,7 +117,8 @@ impl BatchControl for GuiBatchControl {
                     if let Some(response) = b.fallback_response.take() {
                         return response;
                     }
-                    if b.cancel_all {
+                    // Skip was confirmed as the question was being sent.
+                    if b.cancel_all || b.cancel_current {
                         return "no".to_string();
                     }
                 }
