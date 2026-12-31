@@ -3337,12 +3337,16 @@
       });
 
       // Post-batch action (§7.6)
-      listen('post-batch', (event) => {
+      listen('post-batch', async (event) => {
         const { action, countdown } = event.payload;
         // Its own flag: the queue sync that arrives first clears the other one.
         if (skipPostAction) return appendLog('[post-batch] Skipped: cancelling had been asked for.');
-        // Newly added files may already have started the next batch.
-        if (batchRunning || batchStarting) return;
+        // Files added during the batch start next, and the action follows
+        // that batch. The queue may not have been synced yet, so fetch it.
+        await fetchQueue();
+        const waiting = queueData.some(i => (i.status || '').toLowerCase() === 'pending');
+        if (skipPostAction || batchRunning || batchStarting) return;
+        if (waiting && !batchHadFailures) return;
         startCountdown(action, countdown);
       });
     }
