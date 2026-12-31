@@ -20,6 +20,7 @@
 	let queueData = [];                // mirrors backend queue
     let videoEncoders = window.encoderCache?.load() ?? []; // EncoderInfo[]
 	let batchWasCancelled = false;     // check if batch was user-cancelled
+    let skipPostAction = false;        // cancelling was still being asked about
     let batchHadFailures = false;
     let themes = [];                   // Theme[]
     let selectedRows = new Set();      // indices of selected rows
@@ -3196,7 +3197,7 @@
       // Batch finished
       listen('batch-finished', async (event) => {
         // Cancel was being asked about: do not start on newly added files.
-        if (stopConfirm.batchEnded()) batchWasCancelled = true;
+        if (stopConfirm.batchEnded()) batchWasCancelled = skipPostAction = true;
         batchHadFailures = Number(event.payload.failed) > 0;
         batchRunning = false;
         for (const radio of radioOutputMode) radio.disabled = false;
@@ -3296,8 +3297,8 @@
       // Post-batch action (§7.6)
       listen('post-batch', (event) => {
         const { action, countdown } = event.payload;
-        // Set too when the batch ran out while Cancel was still being asked about.
-        if (batchWasCancelled) return appendLog('[post-batch] Skipped: cancelling had been asked for.');
+        // Its own flag: the queue sync that arrives first clears the other one.
+        if (skipPostAction) return appendLog('[post-batch] Skipped: cancelling had been asked for.');
         startCountdown(action, countdown);
       });
     }
