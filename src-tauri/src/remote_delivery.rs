@@ -123,6 +123,11 @@ mod tests {
         fn queue_item_probed(&self, _: usize, _: &crate::queue::QueueItem) {}
         fn batch_started(&self) {}
         fn batch_finished(&self, _: u32, _: u32, _: u32, _: &str) {}
+        fn ffmpeg_stderr(&self, _: &str) {}
+        fn batch_command(&self, _: &str) {}
+        fn ffmpeg_download_progress(&self, _: &str) {}
+        fn toast(&self, _: &str) {}
+        fn post_batch(&self, _: &str, _: u32) {}
     }
 
     #[tokio::test]

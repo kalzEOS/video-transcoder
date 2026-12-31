@@ -3116,10 +3116,12 @@
         }
         const statusLower = (status || 'pending').toLowerCase();
         // The file was skipped while its question was still on screen.
-        const fallbackModal = $('#modal-fallback');
-        if (statusLower === 'cancelled' && fallbackModal.classList.contains('visible')) {
-          releaseFocusTrap(fallbackModal);
-          fallbackModal.classList.remove('visible');
+        if (statusLower === 'cancelled') {
+          const fallbackModal = $('#modal-fallback');
+          if (fallbackModal.classList.contains('visible')) {
+            releaseFocusTrap(fallbackModal);
+            fallbackModal.classList.remove('visible');
+          }
         }
         // Track the currently-encoding row for file-progress
         if (statusLower === 'encoding') {
