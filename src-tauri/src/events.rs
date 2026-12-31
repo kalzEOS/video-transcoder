@@ -146,6 +146,10 @@ pub trait BatchControl: Send + Sync {
     /// Prompt the user about falling back to software encoding.
     /// Returns "yes" | "no".
     fn fallback_prompt(&self, filename: &str) -> String;
+    /// Whether the user ruled software encoding out before the batch started.
+    fn fallback_refused(&self) -> bool {
+        false
+    }
 }
 
 // ── Unit tests ─────────────────────────────────────────────────

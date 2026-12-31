@@ -10,6 +10,7 @@ mod gpu;
 pub mod gpu_drawing;
 pub mod hdr10plus_pipeline;
 pub mod hevc_utils;
+mod hw_limits;
 mod keeps;
 #[cfg(any(feature = "custom-protocol", test))]
 mod log_buffer;
