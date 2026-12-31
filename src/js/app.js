@@ -23,6 +23,7 @@
     let skipPostAction = false;        // cancelling was still being asked about
     let batchHadFailures = false;
     let themes = [];                   // Theme[]
+    const failureLog = createFailureLog();
     let selectedRows = new Set();      // indices of selected rows
     let batchRunning = false;
     let batchStarting = false;
@@ -698,7 +699,7 @@
 
         // Cell 1: filename
         const c1 = tr.children[1];
-        if (c1.textContent !== item.fileName) {
+        if (c1.lastChild?.textContent !== item.fileName) {
           c1.textContent = item.fileName;
           c1.title = item.fullPath || item.fileName;
         }
@@ -759,8 +760,31 @@
         const compact = compactRowSummary(item);
         const nameCell = tr.children[1];
         if (nameCell && nameCell.dataset.compact !== compact) nameCell.dataset.compact = compact;
+        markRowFailure(tr, item);
       }
       updateBatchButtons();
+    }
+
+    function markRowFailure(tr, item) {
+      const reason = item.status === 'Failed' ? failureLog.get(item.id) : null;
+      markFailure(tr.children[1], reason, () => showFailure(item.fileName, reason));
+    }
+
+    function showFailure(fileName, reason) {
+      const modal = $('#modal-failure');
+      $('#failure-title').textContent = `${fileName} was not converted`;
+      $('#failure-message').textContent = reason.message;
+      $('#failure-tip').textContent = reason.tip;
+      $('#failure-detail').textContent = reason.detail;
+      modal.classList.add('visible');
+      trapFocusInModal(modal);
+      $('#failure-ok').focus();
+    }
+
+    function closeFailure() {
+      const modal = $('#modal-failure');
+      releaseFocusTrap(modal);
+      modal.classList.remove('visible');
     }
 
     // Resolution / HDR / source-bitrate, joined for the compact secondary line
@@ -860,6 +884,7 @@
         badge.appendChild(document.createTextNode(item.status || 'Pending'));
         tdStatus.appendChild(badge);
         tr.appendChild(tdStatus);
+        markRowFailure(tr, item);
         fragment.appendChild(tr);
       }
       queueBody.innerHTML = '';
@@ -2405,6 +2430,12 @@
       $('#stop-confirm-no').addEventListener('click', () => stopConfirm.answer(false));
       $('#stop-confirm-yes').addEventListener('click', () => stopConfirm.answer(true));
       btnPause.addEventListener('click', togglePause);
+      $('#failure-ok').addEventListener('click', closeFailure);
+      $('#failure-log').addEventListener('click', () => {
+        closeFailure();
+        const toggle = $('#bottom-panel-toggle');
+        if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+      });
 
       // Browse output folder
       $('#btn-browse-output').addEventListener('click', async () => {
@@ -2988,6 +3019,7 @@
       // Log messages
       // Ask for the start-up lines only once something is listening for them.
       listen('log', (event) => {
+        failureLog.line(event.payload);
         appendLog(event.payload);
       }).then(() => invoke('attach_log_listener')).catch(console.warn);
 
@@ -3079,6 +3111,7 @@
         }
         if (index >= 0 && index < queueData.length) {
           queueData[index].status = status;
+          failureLog.status(queueData[index].id, status);
         }
         const statusLower = (status || 'pending').toLowerCase();
         // Track the currently-encoding row for file-progress
@@ -3110,6 +3143,7 @@
             badge.appendChild(document.createTextNode(status || 'Pending'));
             tr.dataset.status = statusLower;
           }
+          markRowFailure(tr, queueData[index]);
         } else {
           renderQueue();
         }
@@ -3152,6 +3186,7 @@
       // Batch progress (file count)
       listen('batch-progress', (event) => {
         stopConfirm.fileChanged();
+        failureLog.nextFile();
         const { current, total } = event.payload;
         batchCurrentFile = current;
         batchTotalFiles = total;

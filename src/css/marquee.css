@@ -90,7 +90,7 @@ html, body { background: var(--page); font-size: 14px; }
 
 /* ── Hover outline, the same on every button ── */
 /* The ids in the list give the rule enough weight to beat the coloured states. */
-:is(.btn, .profile-card, #bottom-panel-toggle, #toolbar #btn-pause):hover:not(:disabled) { border-color: var(--text-muted); }
+:is(.btn, .profile-card, .why-button, #bottom-panel-toggle, #toolbar #btn-pause):hover:not(:disabled) { border-color: var(--text-muted); }
 /* Fields and joined choices too. A selected field keeps its own outline. */
 :is(#right-panel, #modal-settings, #destination-bar) :is(select, input[type="text"], input[type="number"], .rc-toggle, #radio-output-mode):hover:not(:focus, :disabled) { border-color: var(--text-muted); }
 
