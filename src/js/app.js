@@ -20,6 +20,7 @@
 	let queueData = [];                // mirrors backend queue
     let videoEncoders = window.encoderCache?.load() ?? []; // EncoderInfo[]
 	let batchWasCancelled = false;     // check if batch was user-cancelled
+    let skipPostAction = false;        // cancelling was still being asked about
     let batchHadFailures = false;
     let themes = [];                   // Theme[]
     let selectedRows = new Set();      // indices of selected rows
@@ -2376,13 +2377,33 @@
       });
     }
 
+    const stopModal = $('#modal-stop-confirm');
+    const stopConfirm = createStopConfirm(
+      warning => {
+        $('#stop-confirm-title').textContent = warning.title;
+        $('#stop-confirm-body').textContent = warning.body;
+        $('#stop-confirm-yes').textContent = warning.confirm;
+        stopModal.classList.add('visible');
+        trapFocusInModal(stopModal);
+      },
+      () => { releaseFocusTrap(stopModal); stopModal.classList.remove('visible'); },
+    );
+
     // ═══════════════════════════════════════════════════════════════
     //  BOTTOM BAR BUTTONS (§12)
     // ═══════════════════════════════════════════════════════════════
     function setupBottomButtons() {
       btnStart.addEventListener('click', () => startBatch());
-      btnCancelCur.addEventListener('click', () => invoke('cancel_current'));
-      btnCancelAll.addEventListener('click', () => { batchWasCancelled = true; invoke('cancel_all'); });
+      btnCancelCur.addEventListener('click', async () => {
+        if (await stopConfirm.ask('skip')) invoke('cancel_current');
+      });
+      btnCancelAll.addEventListener('click', async () => {
+        if (!await stopConfirm.ask('cancel')) return;
+        batchWasCancelled = true;
+        invoke('cancel_all');
+      });
+      $('#stop-confirm-no').addEventListener('click', () => stopConfirm.answer(false));
+      $('#stop-confirm-yes').addEventListener('click', () => stopConfirm.answer(true));
       btnPause.addEventListener('click', togglePause);
 
       // Browse output folder
@@ -2694,6 +2715,9 @@
             invoke('respond_fallback', { response: 'no' });
             releaseFocusTrap(modal);
             modal.classList.remove('visible');
+            break;
+          case 'modal-stop-confirm':
+            $('#stop-confirm-no').click();
             break;
           case 'modal-delete-confirm':
             $('#dc-no').click();
@@ -3062,6 +3086,7 @@
           currentEncodingIndex = index;
         } else if (currentEncodingIndex === index) {
           currentEncodingIndex = -1;
+          stopConfirm.fileChanged();
         }
         // Patch the single row if it exists; fall back to full render if row count mismatches
         const tr = queueBody.children[index];
@@ -3115,6 +3140,7 @@
       listen('batch-started', () => {
         batchHadFailures = false;
         batchRunning = true;
+        skipPostAction = false;
         for (const radio of radioOutputMode) radio.disabled = true;
         btnPause.textContent = 'Pause';
         jobStatus.textContent = 'Encoding...';
@@ -3125,6 +3151,7 @@
 
       // Batch progress (file count)
       listen('batch-progress', (event) => {
+        stopConfirm.fileChanged();
         const { current, total } = event.payload;
         batchCurrentFile = current;
         batchTotalFiles = total;
@@ -3171,6 +3198,8 @@
 
       // Batch finished
       listen('batch-finished', async (event) => {
+        // Cancel was being asked about: do not start on newly added files.
+        if (stopConfirm.batchEnded()) batchWasCancelled = skipPostAction = true;
         batchHadFailures = Number(event.payload.failed) > 0;
         batchRunning = false;
         for (const radio of radioOutputMode) radio.disabled = false;
@@ -3236,6 +3265,7 @@
         const owModal = $('#modal-overwrite');
         owModal.classList.add('visible');
         trapFocusInModal(owModal);
+        $('#ow-no').focus();
       });
 
       // Fallback prompt from backend
@@ -3246,6 +3276,7 @@
         const fbModal = $('#modal-fallback');
         fbModal.classList.add('visible');
         trapFocusInModal(fbModal);
+        $('#fb-no').focus();
       });
 
       // Toast notification (§7.7)
@@ -3268,6 +3299,8 @@
       // Post-batch action (§7.6)
       listen('post-batch', (event) => {
         const { action, countdown } = event.payload;
+        // Its own flag: the queue sync that arrives first clears the other one.
+        if (skipPostAction) return appendLog('[post-batch] Skipped: cancelling had been asked for.');
         startCountdown(action, countdown);
       });
     }

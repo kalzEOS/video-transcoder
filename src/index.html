@@ -437,6 +437,18 @@
       </div>
     </div>
 
+    <!-- ═══ Modal: Skip / Cancel confirmation ═══ -->
+    <div class="modal-overlay" id="modal-stop-confirm" role="dialog" aria-modal="true" aria-labelledby="stop-confirm-title">
+      <div class="modal-box">
+        <div class="modal-title" id="stop-confirm-title"></div>
+        <div class="modal-body" id="stop-confirm-body"></div>
+        <div class="modal-buttons">
+          <button class="btn" id="stop-confirm-no">Keep Encoding</button>
+          <button class="btn btn-primary" id="stop-confirm-yes"></button>
+        </div>
+      </div>
+    </div>
+
     <!-- ═══ Modal: Overwrite prompt ═══ -->
     <div class="modal-overlay" id="modal-overwrite" role="dialog" aria-modal="true" aria-labelledby="modal-overwrite-title">
       <div class="modal-box">
@@ -572,6 +584,7 @@
 
   <script src="js/hdr-options.js"></script>
   <script src="js/destructive-confirm.js"></script>
+  <script src="js/stop-confirm.js"></script>
   <script src="js/custom-command.js"></script>
   <script src="js/queue-columns.js"></script>
   <script src="js/encoder-cache.js"></script>

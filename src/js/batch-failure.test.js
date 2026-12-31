@@ -16,6 +16,7 @@ function harness() {
     document: { title: '', querySelector: () => null }, defaultTitle: 'HISTV',
     selectedRows: new Set(), chkAutoClear: { checked: false },
     announceStatus() {}, updateBatchButtons() {}, radioOutputMode: [],
+    stopConfirm: { batchEnded() {} },
     invoke: async () => {}, console,
     btnPause: element(), jobStatus: element(), statusCmd: element(), jobFile: element(),
     jobProgressText: element(), progressBar: element(), batchProgressBar: element(),
