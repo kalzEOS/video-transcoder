@@ -269,6 +269,11 @@ pub enum EncodeDecision {
     },
 }
 
+/// Codecs that cannot be stream-copied into MKV/MP4 are always transcoded.
+fn is_copyable(video_codec: &str) -> bool {
+    !matches!(video_codec, "gif" | "apng" | "mjpeg" | "webp")
+}
+
 /// Determine the encoding strategy for a single file.
 ///
 /// This is a pure function with no I/O - it uses only the probed metadata
@@ -286,8 +291,7 @@ pub fn decide_encode_strategy(
     rc: &RateControlParams,
     peak_multiplier: f64,
 ) -> EncodeDecision {
-    // Codecs that cannot be stream-copied into MKV/MP4 - always transcode.
-    let is_copyable = !matches!(video_codec, "gif" | "apng" | "mjpeg" | "webp");
+    let is_copyable = is_copyable(video_codec);
     let is_already_target = video_codec == target_codec;
 
     if bitrate_mbps <= threshold || bitrate_mbps <= 0.0 {
@@ -1388,7 +1392,7 @@ async fn handle_post_encode(
         if dst_size > src_size + deadband
             && src_size > 0
             && !is_image_source
-            && queue[idx].probe.video_codec != "mjpeg"
+            && is_copyable(&queue[idx].probe.video_codec)
             && !is_copy
             && !tone_mapped
             && (!settings.compatibility_mode || queue[idx].probe.video_codec == "h264")
