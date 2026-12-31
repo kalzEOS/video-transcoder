@@ -14,12 +14,30 @@ pub struct VideoFormat {
     pub static_hdr: Vec<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub static_hdr_keyframes: Vec<usize>,
+    /// Motion JPEG may have an odd size, which H.264 and HEVC cannot encode.
+    #[serde(skip)]
+    pub pad_to_even: bool,
 }
+
+/// Whether this is a picture or animation, with no audio or subtitles to keep.
+/// Motion JPEG never counts: cameras record video in it, with sound.
+pub fn is_picture_file(codec: &str, path: &str, has_other_tracks: bool) -> bool {
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(codec, "gif" | "apng" | "webp")
+        && (!has_other_tracks || matches!(extension.as_str(), "gif" | "apng" | "webp"))
+}
+
+pub const PAD_TO_EVEN: &str = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
 
 pub fn pixel_depth(format: &str) -> u8 {
     match format {
         "yuv420p" | "yuv422p" | "yuv444p" | "yuvj420p" | "yuvj422p" | "yuvj444p" | "nv12"
-        | "nv21" | "rgb24" | "bgr24" | "rgba" | "bgra" | "pal8" | "gray" => 8,
+        | "nv21" | "rgb24" | "bgr24" | "rgba" | "bgra" | "pal8" | "gray" | "yuvj411p"
+        | "yuvj440p" => 8,
         _ => {
             let format = format.trim_end_matches("le").trim_end_matches("be");
             format
@@ -59,6 +77,11 @@ impl VideoFormat {
         if compatibility && !tone_mapped && (self.bit_depth != 8 || hdr || dv.is_some()) {
             return Some("Compatibility mode cannot preserve this source. Disable compatibility mode; its H.264/SDR conversion is blocked.".into());
         }
+        // Few players handle 4:2:2 or 4:4:4 H.264. Motion JPEG is converted to
+        // 4:2:0 before this check.
+        if compatibility && matches!(self.pixel_format.as_str(), "yuvj422p" | "yuvj444p") {
+            return Some("Compatibility mode cannot preserve this source's colour detail. Disable compatibility mode.".into());
+        }
         if let Some(reason) = self.hdr10_fallback_error(dv, compat) {
             return Some(reason);
         }
@@ -66,6 +89,21 @@ impl VideoFormat {
             return Some("12-bit preservation requires software HEVC. Select HEVC or Auto.".into());
         }
         self.software_format().err()
+    }
+    /// Motion JPEG is converted to ordinary 4:2:0 when its layout is unusual, or
+    /// when compatibility mode asks for H.264 that plays anywhere. The colour
+    /// range is kept.
+    pub fn camera_layout(&self, codec: &str, compatibility: bool) -> Self {
+        let mut format = self.clone();
+        format.pad_to_even = codec == "mjpeg";
+        let kept = ["420p", "422p", "444p"]
+            .iter()
+            .any(|layout| format.pixel_format.ends_with(layout));
+        if codec == "mjpeg" && (compatibility || !kept) {
+            format.pixel_format = "yuv420p".into();
+            format.bit_depth = 8;
+        }
+        format
     }
     pub fn from_stream(stream: &Value) -> Self {
         let text = |name| stream[name].as_str().unwrap_or("").to_string();
@@ -87,6 +125,7 @@ impl VideoFormat {
             range: text("color_range"),
             static_hdr: Vec::new(),
             static_hdr_keyframes: Vec::new(),
+            pad_to_even: false,
         };
         result.absorb_side_data(&stream["side_data_list"]);
         result
@@ -113,7 +152,7 @@ impl VideoFormat {
             && !self.pixel_format.starts_with("yuv444p")
             && !matches!(
                 self.pixel_format.as_str(),
-                "nv12" | "p010le" | "p012le" | "yuvj420p"
+                "nv12" | "p010le" | "p012le" | "yuvj420p" | "yuvj422p" | "yuvj444p"
             )
         {
             return Err(format!("Unsupported source pixel layout ({}); automatic chroma/color conversion is blocked",self.pixel_format));
@@ -123,6 +162,12 @@ impl VideoFormat {
                 || self.pixel_format.starts_with("yuv444p"))
         {
             return Ok(self.pixel_format.clone());
+        }
+        // Full-range layouts, as cameras record them. The range is set separately.
+        match self.pixel_format.as_str() {
+            "yuvj422p" => return Ok("yuv422p".into()),
+            "yuvj444p" => return Ok("yuv444p".into()),
+            _ => {}
         }
         match self.bit_depth {
             8 => Ok("yuv420p".into()),
@@ -231,11 +276,10 @@ impl VideoFormat {
             "pc" => values.push("range=full".into()),
             _ => {}
         }
-        if values.is_empty() {
-            None
-        } else {
-            Some(format!("setparams={}", values.join(":")))
-        }
+        let pad = self.pad_to_even.then(|| PAD_TO_EVEN.to_string());
+        let colour = (!values.is_empty()).then(|| format!("setparams={}", values.join(":")));
+        let filters: Vec<_> = pad.into_iter().chain(colour).collect();
+        (!filters.is_empty()).then(|| filters.join(","))
     }
 
     pub fn verify(&self, output: &Self, tone_mapped: bool) -> Result<(), String> {
@@ -347,6 +391,52 @@ where
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn full_range_camera_layouts_keep_their_chroma() {
+        for (source, expected) in [("yuvj420p", "yuv420p"), ("yuvj422p", "yuv422p")] {
+            let format = VideoFormat {
+                pixel_format: source.into(),
+                bit_depth: pixel_depth(source),
+                ..Default::default()
+            };
+            assert_eq!(format.software_format().unwrap(), expected);
+            let refused = format.preservation_error("h264", true, false, None, None, false);
+            assert_eq!(refused.is_some(), expected == "yuv422p", "{source}");
+        }
+    }
+
+    #[test]
+    fn unusual_camera_layouts_and_compatibility_mode_use_420() {
+        let format = |pixel: &str| VideoFormat {
+            pixel_format: pixel.into(),
+            bit_depth: 8,
+            ..Default::default()
+        };
+        for source in ["gray", "yuvj440p", "yuvj411p"] {
+            let out = format(source).camera_layout("mjpeg", false);
+            assert_eq!(out.pixel_format, "yuv420p", "{source}");
+        }
+        let camera = format("yuvj422p");
+        assert_eq!(
+            camera.camera_layout("mjpeg", false).pixel_format,
+            "yuvj422p"
+        );
+        assert_eq!(camera.camera_layout("mjpeg", true).pixel_format, "yuv420p");
+        assert_eq!(camera.camera_layout("h264", true).pixel_format, "yuvj422p");
+    }
+
+    #[test]
+    fn camera_video_is_not_mistaken_for_a_picture() {
+        for path in ["cam.avi", "cam.mov", "cam.mkv", "clip.MP4"] {
+            assert!(!is_picture_file("mjpeg", path, false), "{path}");
+        }
+        assert!(is_picture_file("gif", "a.GIF", false));
+        assert!(is_picture_file("apng", "a.apng", false));
+        assert!(is_picture_file("webp", "a.webp", false));
+        assert!(is_picture_file("gif", "funny.mp4", false));
+        assert!(!is_picture_file("gif", "talk.mp4", true));
+    }
 
     #[test]
     fn stale_raw_sample_hint_cannot_reduce_decoded_precision() {
