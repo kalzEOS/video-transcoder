@@ -1,3 +1,4 @@
+mod covers;
 mod custom_command;
 mod damage;
 pub mod disk_monitor;

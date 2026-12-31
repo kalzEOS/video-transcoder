@@ -1348,6 +1348,7 @@ async fn handle_post_encode(
     source_damaged: bool,
     log_writer: &mut Option<std::io::BufWriter<std::fs::File>>,
     write_log: &(dyn Fn(&mut Option<std::io::BufWriter<std::fs::File>>, &str) + Send + Sync),
+    batch_control: &dyn BatchControl,
     sink: &dyn EventSink,
 ) -> bool {
     if sink.cancellation_requested() {
@@ -1429,7 +1430,7 @@ async fn handle_post_encode(
                 "-i".into(),
                 item_full_path.into(),
                 "-map".into(),
-                "0:v:0".into(),
+                "0:V:0".into(),
                 "-map_metadata".into(),
                 "0".into(),
             ];
@@ -1560,6 +1561,24 @@ async fn handle_post_encode(
         }
 
         if !is_image_source {
+            // A cover that cannot be added does not fail the encode: the
+            // keep-original check below protects the source.
+            if let Err(reason) = crate::covers::carry(
+                std::path::Path::new(item_full_path),
+                std::path::Path::new(output_str),
+                // The HDR10+ workspace already holds this job's disk space.
+                metadata.is_some().then_some(temp_parent),
+                sink,
+                &|| batch_control.is_paused(),
+            )
+            .await
+            {
+                if !sink.cancellation_requested() {
+                    let warning = format!("  WARNING: Cover art was not carried over: {reason}");
+                    sink.log(&warning);
+                    write_log(log_writer, &warning);
+                }
+            }
             let validation =
                 validate_encoded_output(&queue[idx].probe, output_str, tone_mapped, sink).await;
             let validation = match validation {
@@ -2837,6 +2856,7 @@ async fn encode_single_file(
         source_damaged.load(std::sync::atomic::Ordering::Relaxed),
         log_writer,
         write_log,
+        batch_control,
         sink,
     )
     .await;
@@ -3936,7 +3956,7 @@ pub async fn probe_crf_viability(
             "-i".into(),
             config.input_path.to_string(),
             "-map".into(),
-            "0:v:0".into(),
+            "0:V:0".into(),
             "-an".into(),
             "-sn".into(),
         ];
@@ -4232,7 +4252,7 @@ fn assemble_ffmpeg_args(parts: &FfmpegAssemblyParts<'_>) -> Vec<String> {
         "-i".into(),
         parts.input_path.to_string(),
         "-map".into(),
-        "0:v:0".into(),
+        "0:V:0".into(),
         // Without this FFmpeg drops the creation date from the new file.
         "-map_metadata".into(),
         "0".into(),

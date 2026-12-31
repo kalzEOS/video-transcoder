@@ -1,6 +1,6 @@
 //! What must survive into the new file before an original may be replaced or
 //! deleted: tracks, their names and languages, forced flags, audio channels,
-//! picture size, chapters and tags.
+//! picture size, chapters, cover art and tags.
 
 use serde_json::Value;
 use std::sync::atomic::AtomicBool;
@@ -88,6 +88,9 @@ fn loss(source: &Value, output: &Value) -> Option<String> {
                 return Some("picture size".into());
             }
         }
+    }
+    if crate::covers::count(output) < crate::covers::count(source) {
+        return Some("the cover art".into());
     }
     let chapters = |p: &Value| -> Vec<Vec<(String, String)>> {
         p["chapters"]
@@ -197,6 +200,14 @@ mod tests {
             "the forced mark of subtitle track 1",
         );
         check(|o| o["chapters"] = json!([]), "chapters");
+
+        let mut with_cover = file();
+        with_cover["streams"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"codec_type": "video", "disposition": {"attached_pic": 1}}));
+        assert_eq!(loss(&with_cover, &file()).as_deref(), Some("the cover art"));
+        assert_eq!(loss(&with_cover, &with_cover), None);
         check(|o| o["format"]["tags"] = json!({}), "the \"title\" tag");
     }
 }
