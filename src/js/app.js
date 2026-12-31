@@ -2424,7 +2424,8 @@
       });
       btnCancelAll.addEventListener('click', async () => {
         if (!await stopConfirm.ask('cancel')) return;
-        batchWasCancelled = true;
+        // The batch may end before this reaches it.
+        batchWasCancelled = skipPostAction = true;
         invoke('cancel_all');
       });
       $('#stop-confirm-no').addEventListener('click', () => stopConfirm.answer(false));
@@ -3175,6 +3176,9 @@
         batchHadFailures = false;
         batchRunning = true;
         skipPostAction = false;
+        // A countdown from the batch before must not run during this one.
+        clearCountdownTimer();
+        $('#modal-countdown').classList.remove('visible');
         for (const radio of radioOutputMode) radio.disabled = true;
         btnPause.textContent = 'Pause';
         jobStatus.textContent = 'Encoding...';
@@ -3336,6 +3340,8 @@
         const { action, countdown } = event.payload;
         // Its own flag: the queue sync that arrives first clears the other one.
         if (skipPostAction) return appendLog('[post-batch] Skipped: cancelling had been asked for.');
+        // Newly added files may already have started the next batch.
+        if (batchRunning || batchStarting) return;
         startCountdown(action, countdown);
       });
     }
