@@ -2716,7 +2716,8 @@ async fn encode_single_file(
         let proc_duration = proc_start.elapsed();
         // Encoder failure fallback (#6 - use run_ffmpeg_with_progress)
         if exit_code != 0
-            && proc_duration.as_secs() < 30
+            // A size refusal is certain however long a pause made it take.
+            && (size_rejected || proc_duration.as_secs() < 30)
             && !matches!(decision, EncodeDecision::Copy)
             && *file_encoder != sw_fallback
             && (size_rejected || !batch_control.hw_fallback_offered())
