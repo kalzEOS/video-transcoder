@@ -3139,6 +3139,7 @@
       listen('batch-started', () => {
         batchHadFailures = false;
         batchRunning = true;
+        skipPostAction = false;
         for (const radio of radioOutputMode) radio.disabled = true;
         btnPause.textContent = 'Pause';
         jobStatus.textContent = 'Encoding...';
