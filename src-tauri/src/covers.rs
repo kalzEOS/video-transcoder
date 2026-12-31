@@ -179,10 +179,12 @@ pub fn details(cover: &Value) -> impl Iterator<Item = (&String, &str)> {
         .filter(|(key, _)| {
             !matches!(
                 key.to_ascii_lowercase().as_str(),
-                "filename" | "mimetype" | "handler_name" | "vendor_id" | "language"
+                "filename" | "mimetype" | "handler_name" | "vendor_id"
             )
         })
         .filter_map(|(key, value)| Some((key, value.as_str()?)))
+        // "und" says no language was set.
+        .filter(|(key, value)| !(key.eq_ignore_ascii_case("language") && *value == "und"))
 }
 
 /// Whether every source cover's details are on some cover of the output.
