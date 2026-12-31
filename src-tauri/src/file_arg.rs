@@ -22,6 +22,9 @@ mod tests {
     #[test]
     fn paths_ffmpeg_would_misread_get_a_leading_dot() {
         let arg = |path| file_arg(Path::new(path));
+        assert_eq!(arg("ab:c.mkv"), Path::new("./ab:c.mkv"));
+        // On Windows, one letter and a colon is a drive.
+        #[cfg(not(windows))]
         assert_eq!(arg("a:b.mkv"), Path::new("./a:b.mkv"));
         assert_eq!(arg("-new"), Path::new("./-new"));
         assert_eq!(arg("output"), Path::new("output"));
