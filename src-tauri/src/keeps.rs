@@ -3,8 +3,8 @@
 //! picture size, chapters, cover art and tags.
 
 use crate::events::EventSink;
-use std::process::Stdio;
 use serde_json::Value;
+use std::process::Stdio;
 use std::sync::atomic::AtomicBool;
 
 /// Set when "Delete source" is unticked while a batch is running.
