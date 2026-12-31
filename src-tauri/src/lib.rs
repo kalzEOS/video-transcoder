@@ -433,17 +433,19 @@ mod gui_commands {
     ) -> Result<u32, String> {
         let sink = tauri_sink::TauriSink::new(app.clone());
         let mut repaired: u32 = 0;
-        let total = indices.len();
+        // The list can change while a repair runs, so row positions are only
+        // good now: take the files first and find each row again by its id.
+        let chosen: Vec<(String, String)> = {
+            let q = state.queue.read().await;
+            indices
+                .iter()
+                .filter_map(|&i| q.get(i))
+                .map(|item| (item.id.clone(), item.full_path.clone()))
+                .collect()
+        };
+        let total = chosen.len();
 
-        for (i, &index) in indices.iter().enumerate() {
-            let file_path = {
-                let q = state.queue.read().await;
-                if index >= q.len() {
-                    continue;
-                }
-                q[index].full_path.clone()
-            };
-
+        for (i, (id, file_path)) in chosen.into_iter().enumerate() {
             let path = std::path::Path::new(&file_path);
             let fname = path.file_name().unwrap_or_default().to_string_lossy();
             sink.log(&format!("[repair] ({}/{}) {}", i + 1, total, fname));
@@ -457,17 +459,15 @@ mod gui_commands {
                         if n == 1 { "" } else { "s" },
                         mbps
                     ));
-                    let item_snapshot: Option<queue::QueueItem> = {
+                    let item_snapshot: Option<(usize, queue::QueueItem)> = {
                         let mut q = state.queue.write().await;
-                        if index < q.len() {
+                        q.iter().position(|item| item.id == id).map(|index| {
                             q[index].probe.video_bitrate_bps = bps as f64;
                             q[index].probe.video_bitrate_mbps = mbps;
-                            Some(q[index].clone())
-                        } else {
-                            None
-                        }
+                            (index, q[index].clone())
+                        })
                     };
-                    if let Some(ref item) = item_snapshot {
+                    if let Some((index, ref item)) = item_snapshot {
                         sink.queue_item_probed(index, item);
                     }
                     repaired += 1;
@@ -502,17 +502,19 @@ mod gui_commands {
     ) -> Result<u32, String> {
         let sink = tauri_sink::TauriSink::new(app.clone());
         let mut repaired: u32 = 0;
-        let total = indices.len();
+        // The list can change while a repair runs, so row positions are only
+        // good now: take the files first and find each row again by its id.
+        let chosen: Vec<(String, String)> = {
+            let q = state.queue.read().await;
+            indices
+                .iter()
+                .filter_map(|&i| q.get(i))
+                .map(|item| (item.id.clone(), item.full_path.clone()))
+                .collect()
+        };
+        let total = chosen.len();
 
-        for (i, &index) in indices.iter().enumerate() {
-            let file_path = {
-                let q = state.queue.read().await;
-                if index >= q.len() {
-                    continue;
-                }
-                q[index].full_path.clone()
-            };
-
+        for (i, (id, file_path)) in chosen.into_iter().enumerate() {
             let path = std::path::Path::new(&file_path);
             let fname = path.file_name().unwrap_or_default().to_string_lossy();
             sink.log(&format!("[deep-repair] ({}/{}) {}", i + 1, total, fname));
@@ -526,17 +528,15 @@ mod gui_commands {
                         if n == 1 { "" } else { "s" },
                         mbps
                     ));
-                    let item_snapshot: Option<queue::QueueItem> = {
+                    let item_snapshot: Option<(usize, queue::QueueItem)> = {
                         let mut q = state.queue.write().await;
-                        if index < q.len() {
+                        q.iter().position(|item| item.id == id).map(|index| {
                             q[index].probe.video_bitrate_bps = bps as f64;
                             q[index].probe.video_bitrate_mbps = mbps;
-                            Some(q[index].clone())
-                        } else {
-                            None
-                        }
+                            (index, q[index].clone())
+                        })
                     };
-                    if let Some(ref item) = item_snapshot {
+                    if let Some((index, ref item)) = item_snapshot {
                         sink.queue_item_probed(index, item);
                     }
                     repaired += 1;

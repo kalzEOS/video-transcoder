@@ -2589,7 +2589,7 @@ async fn encode_single_file(
                     return EncodeFileResult::CancelledAll;
                 }
                 Ok(r) if r.was_cancelled_current => {
-                    sink.log("  Cancelled current file");
+                    sink.log("  Stopped current file");
                     write_log(log_writer, "  Cancelled");
                     queue[idx].status = QueueItemStatus::Cancelled;
                     sink.queue_item_updated(idx, "Cancelled");
@@ -2641,7 +2641,7 @@ async fn encode_single_file(
                     return EncodeFileResult::CancelledAll;
                 }
                 Ok(r) if r.was_cancelled_current => {
-                    sink.log("  Cancelled current file");
+                    sink.log("  Stopped current file");
                     write_log(log_writer, "  Cancelled");
                     if temp_output_file.exists() {
                         let _ = std::fs::remove_file(&temp_output_file);
@@ -2687,7 +2687,7 @@ async fn encode_single_file(
                     return EncodeFileResult::CancelledAll;
                 }
                 Ok(r) if r.was_cancelled_current => {
-                    sink.log("  Cancelled current file");
+                    sink.log("  Stopped current file");
                     write_log(log_writer, "  Cancelled");
                     if temp_output_file.exists() {
                         let _ = std::fs::remove_file(&temp_output_file);
@@ -2835,7 +2835,7 @@ async fn encode_single_file(
                         return EncodeFileResult::CancelledAll;
                     }
                     Ok(r) if r.was_cancelled_current => {
-                        sink.log("  Cancelled current file (during fallback)");
+                        sink.log("  Stopped current file (during fallback)");
                         write_log(log_writer, "  Cancelled (during fallback)");
                         if temp_output_file.exists() {
                             let _ = std::fs::remove_file(&temp_output_file);
@@ -3409,6 +3409,25 @@ pub async fn run_encode_loop(
                                 sink.queue_item_updated(idx, "Done");
                                 done_count += 1;
                             }
+                            // Stopped by Skip or Cancel, which is not a failure.
+                            Err(_)
+                                if batch_control.should_cancel_all()
+                                    || batch_control.should_cancel_current() =>
+                            {
+                                sink.log(&format!(
+                                    "  Delivery stopped. Encoded file preserved at: {}",
+                                    local_output.display()
+                                ));
+                                if batch_control.should_cancel_all() {
+                                    queue[idx].status = QueueItemStatus::Cancelled;
+                                    sink.queue_item_updated(idx, "Cancelled");
+                                    was_cancelled = true;
+                                    break 'outer;
+                                }
+                                queue[idx].status = QueueItemStatus::Skipped;
+                                sink.queue_item_updated(idx, "Skipped");
+                                skip_count += 1;
+                            }
                             Err(reason) => {
                                 sink.log(&format!("  ERROR: Remote delivery failed: {reason}"));
                                 sink.log(&format!(
@@ -3447,6 +3466,12 @@ pub async fn run_encode_loop(
                 }
                 EncodeFileResult::Failed => fail_count += 1,
                 EncodeFileResult::Skipped => skip_count += 1,
+                // Stopped by Skip, not Cancel: say so on the row and in the totals.
+                EncodeFileResult::CancelledCurrent if !batch_control.should_cancel_all() => {
+                    queue[idx].status = QueueItemStatus::Skipped;
+                    sink.queue_item_updated(idx, "Skipped");
+                    skip_count += 1;
+                }
                 EncodeFileResult::CancelledCurrent => {}
                 EncodeFileResult::CancelledAll => {
                     was_cancelled = true;

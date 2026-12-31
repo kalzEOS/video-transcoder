@@ -87,6 +87,10 @@ impl BatchControl for GuiBatchControl {
                     if b.cancel_all {
                         return "cancel".to_string();
                     }
+                    // Skip was confirmed as the question was being sent.
+                    if b.cancel_current {
+                        return "no".to_string();
+                    }
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }

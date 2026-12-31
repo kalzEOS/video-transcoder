@@ -215,7 +215,8 @@ async fn cancellation_preserves_existing_destination() {
         None,
     )
     .await;
-    assert_eq!(queue[0].status, QueueItemStatus::Cancelled);
+    // Only the current file was stopped, which is what Skip does.
+    assert_eq!(queue[0].status, QueueItemStatus::Skipped);
     assert_eq!(std::fs::read(source).unwrap(), original);
     assert_eq!(
         std::fs::read(output).unwrap(),
