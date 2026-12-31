@@ -53,6 +53,9 @@ fn main() {
         }
     }
 
+    // After the job file, which can set the output folder too.
+    args.output = video_transcoder_lib::file_arg::file_arg(&args.output);
+
     // Create the CLI event sink (Arc-wrapped for sharing across probe tasks)
     let sink = Arc::new(cli_sink::CliSink::new(args.log_level.clone()));
 
