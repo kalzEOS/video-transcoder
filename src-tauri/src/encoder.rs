@@ -1641,7 +1641,7 @@ async fn handle_post_encode(
             };
             let validation = match validation {
                 Ok(()) if is_replace_mode || settings.delete_source => {
-                    crate::keeps::verify(item_full_path, output_str).await
+                    crate::keeps::verify(item_full_path, output_str, sink).await
                 }
                 other => other,
             };

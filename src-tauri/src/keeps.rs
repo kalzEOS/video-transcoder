@@ -2,6 +2,8 @@
 //! deleted: tracks, their names and languages, forced flags, audio channels,
 //! picture size, chapters, cover art and tags.
 
+use crate::events::EventSink;
+use std::process::Stdio;
 use serde_json::Value;
 use std::sync::atomic::AtomicBool;
 
@@ -119,8 +121,8 @@ fn loss(source: &Value, output: &Value) -> Option<String> {
         .map(|(key, _)| format!("the \"{key}\" tag"))
 }
 
-async fn probe(path: &str) -> Result<Value, String> {
-    let result = crate::ffmpeg::ffprobe_command()
+async fn probe(path: &str, sink: &dyn EventSink) -> Result<Value, String> {
+    let child = crate::ffmpeg::ffprobe_command()
         .args([
             "-v",
             "error",
@@ -132,7 +134,12 @@ async fn probe(path: &str) -> Result<Value, String> {
         ])
         .arg(path)
         .kill_on_drop(true)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not inspect '{path}': {e}"))?;
+    // Stops waiting on a stalled drive when the batch is cancelled.
+    let result = crate::pipeline_progress::capture_output(child, sink)
         .await
         .map_err(|e| format!("Could not inspect '{path}': {e}"))?;
     if !result.status.success() {
@@ -141,8 +148,8 @@ async fn probe(path: &str) -> Result<Value, String> {
     serde_json::from_slice(&result.stdout).map_err(|e| e.to_string())
 }
 
-pub async fn verify(source: &str, output: &str) -> Result<(), String> {
-    match loss(&probe(source).await?, &probe(output).await?) {
+pub async fn verify(source: &str, output: &str, sink: &dyn EventSink) -> Result<(), String> {
+    match loss(&probe(source, sink).await?, &probe(output, sink).await?) {
         None => Ok(()),
         Some(what) => Err(format!("The new file is missing {what}")),
     }
