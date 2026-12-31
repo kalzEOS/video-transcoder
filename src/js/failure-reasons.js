@@ -55,8 +55,11 @@ const FAILURES = [
 
 function explainFailure(line) {
   const detail = String(line || '').replace(/^\s*(ERROR:\s*)?/, '').trim();
+  // A folder or file name in quotes must not pick the reason. Greedy, so an
+  // apostrophe inside the path does not end it early.
+  const said = detail.replace(/(['"])(?:\/|\.{1,2}[\\/]|[A-Za-z]:\\|\\\\).*\1(?=$|[\s:;,.)])/g, '');
   for (const [pattern, message, tip = ''] of FAILURES) {
-    const match = detail.match(pattern);
+    const match = said.match(pattern);
     if (match) return { message: typeof message === 'function' ? message(match) : message, tip, detail: '' };
   }
   // Nothing friendlier to say: show what the app reported.

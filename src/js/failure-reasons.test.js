@@ -50,5 +50,7 @@ test('a file name or a failed check does not pick an unrelated reason', () => {
   assert.match(say("  ERROR: Could not inspect '/v/Film.HDR.mkv'."), /could not read a file/);
   assert.match(say('  ERROR: Problem in the source file, so it is kept: Non-monotonic timestamps'), /original file seems/);
   assert.match(say("  ERROR: Cannot check available disk space on '/x'"), /could not check/);
+  assert.match(say("  ERROR: Cannot inspect output '/media/HDR/Tim's film.mkv': Permission denied"), /Something went wrong/);
+  assert.match(say('  ERROR: Cannot prepare local output "/v/Dolby Vision duration/a.mkv": denied'), /temporary working folder/);
   assert.match(say('  ERROR: HDR10+ preservation requires a 10-bit HEVC source, HEVC output'), /10-bit HEVC/);
 });
