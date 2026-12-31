@@ -2713,6 +2713,10 @@ async fn encode_single_file(
                             &peak_bps.to_string(),
                         ));
                     }
+                    EncodeDecision::Crf { .. } => {
+                        sw_video_args = vec!["-c:v".into(), sw_fallback.clone()];
+                        sw_video_args.extend(crf_flags(&sw_fallback, crf_str, qi_str, qp_str));
+                    }
                     _ => {
                         sw_video_args = vec!["-c:v".into(), sw_fallback.clone()];
                         sw_video_args.extend(cqp_flags(&sw_fallback, qi_str, qp_str));
