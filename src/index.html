@@ -46,7 +46,7 @@
           <span class="ws-title">Your files</span>
           <span id="queue-summary" class="queue-summary"></span>
           <button class="btn btn-add" id="btn-add-files">Add files</button>
-          <button class="btn" id="btn-clear-all">Clear</button>
+          <button class="btn" id="btn-clear-all">Clear all</button>
         </div>
 
         <div id="queue-container">
@@ -309,19 +309,25 @@
     </footer>
 
     <!-- ═══ Context menu ═══ -->
-    <div id="context-menu" role="menu">
-      <button class="ctx-item" id="ctx-requeue-selected" role="menuitem">Re-queue selected</button>
-      <button class="ctx-item" id="ctx-requeue-all" role="menuitem">Re-queue all</button>
-      <div class="ctx-separator" role="separator"></div>
-      <button class="ctx-item" id="ctx-remove-selected" role="menuitem">Remove selected</button>
-      <button class="ctx-item" id="ctx-clear-completed" role="menuitem">Clear completed</button>
-      <button class="ctx-item" id="ctx-clear-all" role="menuitem">Clear all</button>
-      <div class="ctx-separator" role="separator"></div>
-      <button class="ctx-item" id="ctx-open-source" role="menuitem">Open source file</button>
-      <button class="ctx-item" id="ctx-reveal-source" role="menuitem">Reveal in file manager</button>
-      <div class="ctx-separator" role="separator"></div>
-      <button class="ctx-item" id="ctx-repair-tags" role="menuitem">Repair MKV tags</button>
-      <button class="ctx-item" id="ctx-deep-repair" role="menuitem" title="Scans audio and subtitle streams to compute exact byte counts, then derives the video bitrate by subtraction. Also counts video frames. Use for files with severely corrupted metadata.">Deep repair MKV tags</button>
+    <div id="context-menu" role="menu" tabindex="-1">
+      <div class="ctx-header" id="ctx-header"></div>
+      <div class="ctx-group">
+        <button class="ctx-item" id="ctx-open-source" role="menuitem">Play source video</button>
+        <button class="ctx-item" id="ctx-reveal-source" role="menuitem">Show in folder</button>
+      </div>
+      <div class="ctx-group">
+        <button class="ctx-item" id="ctx-requeue-selected" role="menuitem">Re-queue</button>
+        <button class="ctx-item" id="ctx-remove-selected" role="menuitem">Remove from list</button>
+      </div>
+      <div class="ctx-group">
+        <button class="ctx-item" id="ctx-repair-tags" role="menuitem">Repair MKV tags</button>
+        <button class="ctx-item" id="ctx-deep-repair" role="menuitem" title="Scans audio and subtitle streams to compute exact byte counts, then derives the video bitrate by subtraction. Also counts video frames. Use for files with severely corrupted metadata.">Deep repair MKV tags</button>
+      </div>
+      <div class="ctx-group">
+        <button class="ctx-item" id="ctx-requeue-all" role="menuitem">Re-queue all</button>
+        <button class="ctx-item" id="ctx-clear-completed" role="menuitem">Clear completed</button>
+        <button class="ctx-item" id="ctx-clear-all" role="menuitem">Clear all</button>
+      </div>
     </div>
 
     <!-- ═══ Modal: Why a file failed ═══ -->
@@ -602,6 +608,10 @@
   <script src="js/hdr-options.js"></script>
   <script src="js/destructive-confirm.js"></script>
   <script src="js/stop-confirm.js"></script>
+  <script src="js/context-menu.js"></script>
+  <script src="js/keep-statuses.js"></script>
+  <script src="js/pending-work.js"></script>
+  <script src="js/system-theme.js"></script>
   <script src="js/failure-reasons.js"></script>
   <script src="js/custom-command.js"></script>
   <script src="js/queue-columns.js"></script>

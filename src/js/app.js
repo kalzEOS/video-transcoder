@@ -27,6 +27,10 @@
     let selectedRows = new Set();      // indices of selected rows
     let batchRunning = false;
     let batchStarting = false;
+    let batchNumber = 0;               // tells a waiting handler that another batch began
+    const intake = createPendingWork();
+    // The list must not change while a batch runs or is being set up.
+    const listLocked = () => batchRunning || batchStarting;
     let encoderDetectionDone = false;
     let saveDebounce = null;
     let queueRefreshDebounce = null;   // coalesces rapid queue fetch+render cycles
@@ -344,15 +348,18 @@
       try {
         themes = await invoke('get_themes');
         selTheme.innerHTML = '';
-        for (const t of themes) {
+        for (const t of [{ name: SYSTEM_THEME }, ...themes]) {
           const opt = document.createElement('option');
           opt.value = t.name;
-          opt.textContent = t.name;
+          opt.textContent = t.name === SYSTEM_THEME ? SYSTEM_LABEL : t.name;
           selTheme.appendChild(opt);
         }
         // Restore saved theme from the config already loaded
-        if (savedConfig && savedConfig.theme && themes.find(t => t.name === savedConfig.theme)) {
-          selTheme.value = savedConfig.theme;
+        const saved = savedConfig?.theme;
+        if (saved === SYSTEM_THEME || themes.some(t => t.name === saved)) {
+          selTheme.value = saved;
+        } else if (themes.length) {
+          selTheme.value = themes[0].name;
         }
         applyTheme(selTheme.value);
       } catch (e) {
@@ -366,8 +373,14 @@
     // Legacy themes with the old keys still work - any explicitly
     // provided key overrides the derived value.
 
+    const darkSystem = window.matchMedia('(prefers-color-scheme: dark)');
+    darkSystem.addEventListener('change', () => {
+      if (selTheme.value === SYSTEM_THEME) applyTheme(SYSTEM_THEME);
+    });
+
     function applyTheme(name) {
-      const theme = themes.find(t => t.name === name);
+      const wanted = resolveTheme(name, darkSystem.matches);
+      const theme = themes.find(t => t.name === wanted);
       if (!theme) return;
       const c = theme.colors;
       const root = document.documentElement;
@@ -1189,7 +1202,8 @@
     }
 	  
 	  async function fetchQueue() {
-      queueData = await invoke('get_queue');
+      const fetched = await invoke('get_queue');
+      queueData = batchRunning ? keepBatchStatuses(queueData, fetched) : fetched;
       // The backend queue is a snapshot from before encoding started.
       // During a batch, the encoding item's status is only tracked on the
       // frontend via queue-item-updated events. Re-apply it after every
@@ -1200,7 +1214,11 @@
     }
 
     // ── Add files via backend ──
-    async function addFilesToQueue(paths) {
+    function addFilesToQueue(paths) {
+      return intake.track(addAndProbe(paths));
+    }
+
+    async function addAndProbe(paths) {
       if (!paths || paths.length === 0) return;
       try {
         const { startIndex, count } = await invoke('add_files_to_queue', { paths });
@@ -1225,7 +1243,11 @@
     // need to refetch here. On invoke error (Rust command-level
     // failure, not probe failure), schedule a full refresh as a
     // belt-and-braces fallback in case the event never fired.
-    async function probeFileAt(index) {
+    function probeFileAt(index) {
+      return intake.track(probeRow(index));
+    }
+
+    async function probeRow(index) {
       const id = queueData[index]?.id;
       if (!id) return;
       try {
@@ -1267,12 +1289,13 @@
       });
 
       $('#btn-clear-all').addEventListener('click', async () => {
-        if (batchRunning) return;
+        if (listLocked()) return;
         try {
           await invoke('clear_all_queue');
           queueData = [];
           selectedRows.clear();
           renderQueue();
+          syncSelectAll();
         } catch (e) {
           console.error('Clear all error:', e);
         }
@@ -1362,14 +1385,23 @@
         const active = document.activeElement;
         if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
 
+        // The open menu names the files it acts on; the shortcuts act on the ticked ones.
+        const command = e.ctrlKey || e.metaKey;
+        if (contextMenu.classList.contains('visible')
+            && (e.key === 'Delete' || e.key === 'Backspace' || (command && (e.key === 'r' || e.key === 'a')))) {
+          e.preventDefault();
+          return;
+        }
+
         // Delete / Backspace - remove selected
-        if ((e.key === 'Delete' || e.key === 'Backspace') && !batchRunning && selectedRows.size > 0) {
+        if ((e.key === 'Delete' || e.key === 'Backspace') && !listLocked() && selectedRows.size > 0) {
           e.preventDefault();
           try {
             await invoke('remove_queue_items', { indices: Array.from(selectedRows) });
             selectedRows.clear();
             await fetchQueue();
             renderQueue();
+            syncSelectAll();
           } catch (err) {
             console.error('Delete key remove error:', err);
           }
@@ -1381,16 +1413,13 @@
           e.preventDefault();
           selectedRows.clear();
           for (let i = 0; i < queueData.length; i++) selectedRows.add(i);
-          // All rows need selected class - skip the has() check
-          const rows = queueBody.children;
-          for (let r = 0; r < rows.length; r++) {
-            rows[r].classList.add('selected');
-          }
+          renderQueue();
+          syncSelectAll();
           return;
         }
 
         // Ctrl+R - re-queue selected
-        if ((e.ctrlKey || e.metaKey) && e.key === 'r' && !batchRunning && selectedRows.size > 0) {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'r' && !listLocked() && selectedRows.size > 0) {
           e.preventDefault();
           try {
             await invoke('requeue_items', { indices: Array.from(selectedRows) });
@@ -1415,7 +1444,7 @@
 
     function setupDragReorder() {
       queueBody.addEventListener('mousedown', (e) => {
-        if (batchRunning || e.button !== 0) return;
+        if (listLocked() || e.button !== 0) return;
         const tr = e.target.closest('tr');
         if (!tr) return;
         reorderSourceIndex = parseInt(tr.dataset.index, 10);
@@ -2199,42 +2228,51 @@
     function setupContextMenu() {
       const container = $('#queue-container');
 
-      // Shared logic for showing the context menu at a given position
-      function showContextMenu(x, y) {
-        const hasSelection = selectedRows.size > 0;
-        const hasTerminal = queueData.some(i => {
-          const s = (i.status || '').toLowerCase();
-          return s === 'done' || s === 'failed' || s === 'skipped' || s === 'cancelled';
-        });
-        const selectedHasTerminal = hasSelection && Array.from(selectedRows).some(idx => {
-          if (idx >= queueData.length) return false;
-          const s = (queueData[idx].status || '').toLowerCase();
-          return s === 'done' || s === 'failed' || s === 'skipped' || s === 'cancelled';
-        });
+      // The files the open menu acts on, by id: rows can move while it is open.
+      let targetIds = [];
+      const targetIndices = () => {
+        const ids = new Set(targetIds);
+        return queueData.flatMap((item, i) => ids.has(item.id) ? [i] : []);
+      };
 
-        const setCtxState = (id, disabled) => {
-          const el = $(id);
+      // `row` is the row that was right-clicked, or -1 for none.
+      function showContextMenu(x, y, row = -1) {
+        // An empty list has nothing for the menu to act on.
+        if (!queueData.length) return hideContextMenu();
+
+        const targets = menuTargets(queueData, selectedRows, row);
+        targetIds = targets.map(item => item.id);
+        const view = menuView(queueData, targets);
+
+        // Outline the row when it is not one of the ticked ones.
+        queueBody.querySelector('tr[data-pointed]')?.removeAttribute('data-pointed');
+        if (row >= 0 && !selectedRows.has(row)) queueBody.children[row]?.setAttribute('data-pointed', '');
+
+        $('#ctx-header').textContent = view.header;
+        $('#ctx-header').hidden = targets.length === 0;
+        for (const [id, shown] of Object.entries(view.show)) {
+          const el = $(`#${id}`);
+          // Looking at a file is fine during a batch; changing the list is not.
+          const disabled = listLocked() && id !== 'ctx-open-source' && id !== 'ctx-reveal-source';
+          el.hidden = !shown;
           el.classList.toggle('disabled', disabled);
           el.setAttribute('aria-disabled', String(disabled));
           el.setAttribute('tabindex', disabled ? '-1' : '0');
-        };
-        setCtxState('#ctx-requeue-selected', batchRunning || !selectedHasTerminal);
-        setCtxState('#ctx-requeue-all', batchRunning || !hasTerminal);
-        setCtxState('#ctx-remove-selected', batchRunning || !hasSelection);
-        setCtxState('#ctx-clear-completed', batchRunning);
-        setCtxState('#ctx-clear-all', batchRunning);
-        setCtxState('#ctx-open-source', !hasSelection);
-        setCtxState('#ctx-reveal-source', !hasSelection);
-        setCtxState('#ctx-repair-tags', batchRunning || !hasSelection);
-        setCtxState('#ctx-deep-repair', batchRunning || !hasSelection);
+        }
 
-        contextMenu.style.left = x + 'px';
-        contextMenu.style.top = y + 'px';
+        for (const group of contextMenu.querySelectorAll('.ctx-group')) {
+          group.hidden = !group.querySelector('.ctx-item:not([hidden])');
+        }
+
+        // Shown first: a hidden menu has no size to fit into the window.
         contextMenu.classList.add('visible');
+        const place = menuPosition(x, y, contextMenu.offsetWidth, contextMenu.offsetHeight,
+          window.innerWidth, window.innerHeight);
+        contextMenu.style.left = place.left + 'px';
+        contextMenu.style.top = place.top + 'px';
 
-        // Focus the first enabled item
-        const first = contextMenu.querySelector('.ctx-item:not(.disabled)');
-        if (first) first.focus();
+        // The menu takes the keys; no item is highlighted until one is chosen.
+        contextMenu.focus();
       }
 
       function hideContextMenu() {
@@ -2243,7 +2281,8 @@
 
       container.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        showContextMenu(e.clientX, e.clientY);
+        const tr = e.target.closest('#queue-body tr');
+        showContextMenu(e.clientX, e.clientY, tr ? Number(tr.dataset.index) : -1);
       });
 
       // Keyboard activation: Shift+F10 or ContextMenu key
@@ -2251,13 +2290,28 @@
         if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
           e.preventDefault();
           const rect = container.getBoundingClientRect();
-          showContextMenu(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          const tr = document.activeElement?.closest('#queue-body tr');
+          showContextMenu(rect.left + rect.width / 2, rect.top + rect.height / 2,
+            tr ? Number(tr.dataset.index) : -1);
         }
+      });
+
+      // The highlight follows the mouse, so it and the arrow keys never show two.
+      contextMenu.addEventListener('mouseover', (e) => {
+        const item = e.target.closest('.ctx-item');
+        if (item) item.focus();
+        else contextMenu.focus();
+      });
+      contextMenu.addEventListener('mouseleave', () => contextMenu.focus());
+
+      // Runs after the item's own handler.
+      contextMenu.addEventListener('click', (e) => {
+        if (e.target.closest('.ctx-item')) hideContextMenu();
       });
 
       // Arrow navigation within the open menu
       contextMenu.addEventListener('keydown', (e) => {
-        const items = [...contextMenu.querySelectorAll('.ctx-item:not(.disabled)')];
+        const items = [...contextMenu.querySelectorAll('.ctx-item:not(.disabled, [hidden])')];
         if (!items.length) return;
         const current = document.activeElement;
         const idx = items.indexOf(current);
@@ -2268,10 +2322,6 @@
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
           items[idx > 0 ? idx - 1 : items.length - 1].focus();
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          hideContextMenu();
-          container.focus();
         } else if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           if (current && current.classList.contains('ctx-item')) current.click();
@@ -2284,9 +2334,9 @@
 
       // Re-queue selected
       $('#ctx-requeue-selected').addEventListener('click', async () => {
-        if (batchRunning || selectedRows.size === 0) return;
+        if (listLocked() || targetIds.length === 0) return;
         try {
-          await invoke('requeue_items', { indices: Array.from(selectedRows) });
+          await invoke('requeue_items', { indices: targetIndices() });
           await fetchQueue();
           renderQueue();
         } catch (e) {
@@ -2296,7 +2346,7 @@
 
       // Re-queue all
       $('#ctx-requeue-all').addEventListener('click', async () => {
-        if (batchRunning) return;
+        if (listLocked()) return;
         try {
           await invoke('requeue_all');
           await fetchQueue();
@@ -2308,12 +2358,15 @@
 
       // Remove selected
       $('#ctx-remove-selected').addEventListener('click', async () => {
-        if (batchRunning || selectedRows.size === 0) return;
+        if (listLocked() || targetIds.length === 0) return;
         try {
-          await invoke('remove_queue_items', { indices: Array.from(selectedRows) });
-          selectedRows.clear();
+          // Ticks stay with their files when rows above them go.
+          const ticked = new Set([...selectedRows].map(i => queueData[i]?.id));
+          await invoke('remove_queue_items', { indices: targetIndices() });
           await fetchQueue();
+          selectedRows = new Set(queueData.flatMap((item, i) => ticked.has(item.id) ? [i] : []));
           renderQueue();
+          syncSelectAll();
         } catch (e) {
           console.error('Remove selected error:', e);
         }
@@ -2321,12 +2374,13 @@
 
       // Clear completed (Done only)
       $('#ctx-clear-completed').addEventListener('click', async () => {
-        if (batchRunning) return;
+        if (listLocked()) return;
         try {
           await invoke('clear_completed');
           selectedRows.clear();
           await fetchQueue();
           renderQueue();
+          syncSelectAll();
         } catch (e) {
           console.error('Clear completed error:', e);
         }
@@ -2334,22 +2388,22 @@
 
       // Clear all
       $('#ctx-clear-all').addEventListener('click', async () => {
-        if (batchRunning) return;
+        if (listLocked()) return;
         try {
           await invoke('clear_all_queue');
           queueData = [];
           selectedRows.clear();
           renderQueue();
+          syncSelectAll();
         } catch (e) {
           console.error('Clear all error:', e);
         }
       });
 
-      // Open source file (first selected)
+      // Open source file
       $('#ctx-open-source').addEventListener('click', async () => {
-        if (selectedRows.size === 0) return;
-        const idx = Math.min(...selectedRows);
-        if (idx < queueData.length) {
+        const [idx] = targetIndices();
+        if (idx !== undefined) {
           try {
             await invoke('open_file', { path: queueData[idx].fullPath });
           } catch (e) {
@@ -2358,11 +2412,10 @@
         }
       });
 
-      // Reveal source in file manager (first selected)
+      // Reveal source in file manager
       $('#ctx-reveal-source').addEventListener('click', async () => {
-        if (selectedRows.size === 0) return;
-        const idx = Math.min(...selectedRows);
-        if (idx < queueData.length) {
+        const [idx] = targetIndices();
+        if (idx !== undefined) {
           try {
             await invoke('reveal_file', { path: queueData[idx].fullPath });
           } catch (e) {
@@ -2373,8 +2426,8 @@
 
       // Repair MKV tags on selected files
       $('#ctx-repair-tags').addEventListener('click', async () => {
-        if (batchRunning || selectedRows.size === 0) return;
-        const indices = [...selectedRows];
+        if (listLocked() || targetIds.length === 0) return;
+        const indices = targetIndices();
         try {
           const count = await invoke('repair_tags', { indices });
           if (count > 0) {
@@ -2388,8 +2441,8 @@
 
       // Deep repair MKV tags on selected files (packet scan)
       $('#ctx-deep-repair').addEventListener('click', async () => {
-        if (batchRunning || selectedRows.size === 0) return;
-        const indices = [...selectedRows];
+        if (listLocked() || targetIds.length === 0) return;
+        const indices = targetIndices();
         try {
           const count = await invoke('deep_repair_tags', { indices });
           if (count > 0) {
@@ -2596,7 +2649,7 @@
         const errMsg = typeof e === 'string' ? e : (e.message || JSON.stringify(e));
         appendLog('ERROR: ' + errMsg);
         jobStatus.textContent = 'Error: ' + errMsg;
-      } finally {
+        // On success this lasts until the batch reports that it has started.
         batchStarting = false;
         updateBatchButtons();
       }
@@ -2727,6 +2780,8 @@
         // Close context menu first
         if (contextMenu.classList.contains('visible')) {
           contextMenu.classList.remove('visible');
+          // Shift+F10 is heard on the list, so the focus goes back there.
+          $('#queue-container').focus();
           e.preventDefault();
           return;
         }
@@ -3048,6 +3103,7 @@
         }
         jobStatus.textContent = ({preparing:'Preparing video', encoding:'Encoding video', reinserting:'Reinserting HDR metadata', finalizing:'Finalizing output', failed:'Processing failed', cancelled:'Cancelled', complete:'Completed'})[stage] || 'Processing video';
         jobProgressText.textContent = message + (measured ? ` (${percent.toFixed(0)}%)` : '');
+        jobProgressText.className = 'status-strip-progress is-message';
         document.title = `${jobStatus.textContent} - ${defaultTitle}`;
         announceStatus(message);
       });
@@ -3076,6 +3132,7 @@
           }
         }
 
+        jobProgressText.className = 'status-strip-progress';
         jobProgressText.textContent = `${elapsed} / ${total} (${percent.toFixed(0)}%)${passLabel}${etaLabel}`;
 
         // Title bar: show percentage, file count, and ETA
@@ -3115,12 +3172,16 @@
           failureLog.status(queueData[index].id, status);
         }
         const statusLower = (status || 'pending').toLowerCase();
+        // The stop is reported as a cancel before it is known to be a Skip.
+        if (statusLower === 'skipped' && jobStatus.textContent === 'Cancelled') {
+          jobStatus.textContent = jobProgressText.textContent = 'Skipped';
+        }
         // The file was skipped while its question was still on screen.
-        if (statusLower === 'cancelled') {
-          const fallbackModal = $('#modal-fallback');
-          if (fallbackModal.classList.contains('visible')) {
-            releaseFocusTrap(fallbackModal);
-            fallbackModal.classList.remove('visible');
+        if (statusLower === 'cancelled' || statusLower === 'skipped') {
+          for (const modal of [$('#modal-fallback'), $('#modal-overwrite')]) {
+            if (!modal.classList.contains('visible')) continue;
+            releaseFocusTrap(modal);
+            modal.classList.remove('visible');
           }
         }
         // Track the currently-encoding row for file-progress
@@ -3181,8 +3242,12 @@
 
       // Batch started
       listen('batch-started', () => {
+        contextMenu.classList.remove('visible');
         batchHadFailures = false;
         batchRunning = true;
+        batchStarting = false;
+        batchNumber++;
+        batchWasCancelled = false;
         skipPostAction = false;
         // A countdown from the batch before must not run during this one.
         if ($('#modal-countdown').classList.contains('visible')) $('#cd-cancel').click();
@@ -3210,6 +3275,7 @@
         progressBarContainer?.classList.add('is-indeterminate');
         progressBarContainer?.removeAttribute('aria-valuenow');
         jobProgressText.textContent = 'Preparing video...';
+        jobProgressText.className = 'status-strip-progress is-message';
         // Update overall batch progress bar (completed files only)
         const batchPct = total > 0 ? ((current - 1) / total) * 100 : 0;
         batchProgressBar.style.width = batchPct + '%';
@@ -3248,6 +3314,8 @@
         if (stopConfirm.batchEnded()) batchWasCancelled = skipPostAction = true;
         batchHadFailures = Number(event.payload.failed) > 0;
         batchRunning = false;
+        batchStarting = false;
+        contextMenu.classList.remove('visible');
         for (const radio of radioOutputMode) radio.disabled = false;
         document.querySelector('#bottom-panel')?.classList.remove('is-encoding');
         currentEncodingIndex = -1;
@@ -3283,6 +3351,7 @@
         selectedRows.clear();
         await fetchQueue();
         renderQueue();
+        syncSelectAll();
       });
 
       // Queue sync complete — the backend syncs queue statuses after
@@ -3291,13 +3360,19 @@
       listen('queue-sync-complete', async () => {
         await fetchQueue();
         renderQueue();
+        const finished = batchNumber;
+        const added = new Set(queueData.map(item => item.id));
+        await intake.settled(fetchQueue);
+        if (finished !== batchNumber) return;
+        renderQueue();
 
         // Auto-continue: if new files were added during the batch, start another.
         // Check batchWasCancelled BEFORE clearing it so a user cancel actually
         // prevents auto-continue.
-        if (!batchRunning && !batchWasCancelled && !batchHadFailures) {
-          const hasPending = queueData.some(i => (i.status || '').toLowerCase() === 'pending');
-          if (hasPending) {
+        if (!batchRunning && !batchStarting && !batchWasCancelled && !batchHadFailures) {
+          const pending = queueData.filter(i => (i.status || '').toLowerCase() === 'pending');
+          // A file added since then waits for Start, which asks before deleting.
+          if (pending.length && pending.every(i => added.has(i.id))) {
             startBatch(true, true);
           }
         }
@@ -3307,6 +3382,7 @@
       // Overwrite prompt from backend
       listen('overwrite-prompt', (event) => {
         stopConfirm.interrupted();
+        contextMenu.classList.remove('visible');
         const filename = event.payload;
         $('#overwrite-body').textContent = `Output file already exists:\n${filename}\n\nOverwrite?`;
         const owModal = $('#modal-overwrite');
@@ -3318,6 +3394,7 @@
       // Fallback prompt from backend
       listen('fallback-prompt', (event) => {
         stopConfirm.interrupted();
+        contextMenu.classList.remove('visible');
         const filename = event.payload;
         $('#fallback-body').textContent =
           `Hardware encoder failed for "${filename}".\nFall back to software encoding for this file and continue?`;
@@ -3350,8 +3427,11 @@
         // Its own flag: the queue sync that arrives first clears the other one.
         if (skipPostAction) return appendLog('[post-batch] Skipped: cancelling had been asked for.');
         // Files added during the batch start next, and the action follows
-        // that batch. The queue may not have been synced yet, so fetch it.
-        await fetchQueue();
+        // that batch. Files still being added or analyzed count too, and the
+        // queue may not have been synced yet, so fetch it.
+        const finished = batchNumber;
+        await intake.settled(fetchQueue);
+        if (finished !== batchNumber) return;
         const waiting = queueData.some(i => (i.status || '').toLowerCase() === 'pending');
         if (skipPostAction || batchRunning || batchStarting) return;
         if (waiting && !batchHadFailures) return;

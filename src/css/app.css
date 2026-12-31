@@ -329,7 +329,9 @@ input[type="radio"]:checked::after { content: ""; position: absolute; inset: 4px
 #queue-table td:nth-child(8) { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
 
 #queue-body tr { transition: background var(--ease); }
-#queue-body tr:hover { background: var(--glass-hover); }
+/* Hovering tints lightly and ticking darkly, on the cells so status colours stay. */
+#queue-body tr:hover > td { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+#queue-body tr.selected > td { background: color-mix(in srgb, var(--primary) 20%, transparent); }
 #queue-body tr.status-pending { background: transparent; }
 #queue-body tr.status-probing { background: var(--row-info); }
 #queue-body tr.status-encoding { background: linear-gradient(to right, var(--progress-fill) var(--encode-progress, 0%), var(--progress-bg) var(--encode-progress, 0%)); box-shadow: inset 3px 0 0 var(--accent); }
@@ -338,14 +340,18 @@ input[type="radio"]:checked::after { content: ""; position: absolute; inset: 4px
 #queue-body tr.status-skipped { background: rgba(128, 128, 128, 0.12); }
 #queue-body tr.status-cancelled { background: var(--row-cancelled); box-shadow: inset 3px 0 0 var(--icon-cancelled); }
 #queue-body tr.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Right-clicked but not ticked, for as long as the menu is open. */
+body:has(#context-menu.visible) #queue-body tr[data-pointed] { outline: 2px dashed var(--accent); outline-offset: -2px; }
 #queue-body tr.drag-over-above { box-shadow: inset 0 2px 0 0 var(--accent); }
 #queue-body tr.drag-over-below { box-shadow: inset 0 -2px 0 0 var(--accent); }
 #queue-body tr.drag-source { opacity: 0.4; }
 .col-check input[type="checkbox"] { margin: 0; }
+/* The box is wider than the padded column, which drew ".." after it. */
+#queue-table .col-check { padding-left: 0; padding-right: 0; text-overflow: clip; }
 
 /* Room is kept beside the name, which is cut short instead of wrapping. */
 #queue-table td:has(> .why-button) { position: relative; padding-right: 130px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.why-button { position: absolute; right: var(--s2); top: 50%; transform: translateY(-50%); padding: 0 var(--s2); font: inherit; font-size: 11px; font-weight: 600; color: var(--icon-failed); background: transparent; border: 1px solid var(--icon-failed); border-radius: 6px; cursor: pointer; }
+.why-button { position: absolute; right: var(--s2); top: 50%; transform: translateY(-50%); padding: 0 var(--s2); font: inherit; font-size: 11px; font-weight: 600; color: color-mix(in srgb, var(--icon-failed) 25%, var(--text)); background: transparent; border: 1px solid var(--icon-failed); border-radius: 6px; cursor: pointer; }
 .why-button:hover { background: var(--row-failed); }
 .failure-detail { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
 #modal-failure .modal-body p:empty { display: none; }
@@ -411,7 +417,8 @@ tr.status-encoding .status-badge::before { background: var(--accent); animation:
 .status-strip-file { font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .status-strip-progress { font-size: 14px; font-weight: 700; font-family: var(--font-mono); color: var(--accent); flex-shrink: 0; letter-spacing: -0.01em; transition: font-size var(--ease); }
 /* The payoff: the readout becomes a dial while encoding. */
-#bottom-panel.is-encoding .status-strip-progress { font-size: 22px; font-weight: 800; letter-spacing: -0.03em; }
+#bottom-panel .status-strip-progress.is-message { font-size: 13px; font-weight: 600; letter-spacing: 0; min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bottom-panel.is-encoding .status-strip-progress:not(.is-message) { font-size: 22px; font-weight: 800; letter-spacing: -0.03em; }
 
 #status-strip-bars { display: flex; flex-direction: column; gap: var(--s1); width: 210px; flex-shrink: 0; }
 .bar-row { display: flex; align-items: center; gap: var(--s2); }
@@ -484,12 +491,16 @@ body.resizing-log, body.resizing-log * { cursor: row-resize !important; user-sel
 .preflight-table td { padding: 5px 6px; border-bottom: 1px solid var(--surface-dim); color: var(--text); }
 
 /* ═══ Context menu ═══ */
-#context-menu { display: none; position: fixed; z-index: 1100; min-width: 196px; padding: 5px 0; background: var(--surface-bright); border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow-pop); animation: pop-in 90ms ease-out; }
+#context-menu { display: none; position: fixed; z-index: 1100; min-width: 220px; max-height: calc(100vh - 8px); overflow-y: auto; padding: 6px; background: var(--surface-bright); border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow-pop); outline: none; animation: pop-in 90ms ease-out; }
 #context-menu.visible { display: block; }
-.ctx-item { display: block; width: 100%; text-align: left; padding: var(--s2) var(--s4); font-family: var(--font-ui); font-size: 12px; color: var(--text); background: none; border: none; cursor: pointer; transition: background var(--ease), color var(--ease); }
-.ctx-item:hover, .ctx-item:focus-visible { background: var(--primary); color: var(--text-on-primary); outline: none; box-shadow: none; }
+.ctx-item { display: block; width: 100%; text-align: left; margin: 2px 0; padding: 7px var(--s3); font-family: var(--font-ui); font-size: 12px; color: var(--text); background: none; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
+.ctx-item:focus { background: color-mix(in srgb, var(--primary) 22%, transparent); border-color: var(--primary); outline: none; box-shadow: none; }
+.ctx-item:active { background: color-mix(in srgb, var(--primary) 45%, transparent); }
 .ctx-item.disabled { opacity: 0.4; pointer-events: none; }
-.ctx-separator { height: 1px; margin: 5px 0; background: var(--glass-border); }
+/* The title is a shaded band across the top, so it does not read as a choice. */
+.ctx-header { max-width: 320px; margin: -6px -6px 5px; padding: var(--s2) var(--s4); font-size: 11px; font-weight: 700; color: var(--text); background: color-mix(in srgb, var(--text-muted) 22%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--text-muted) 55%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; user-select: none; }
+/* A line above every group that follows another group. */
+.ctx-group:not([hidden]) ~ .ctx-group:not([hidden]) { border-top: 1px solid color-mix(in srgb, var(--text-muted) 40%, transparent); margin-top: 5px; padding-top: 5px; }
 
 /* ═══ Scrollbars & misc ═══ */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
