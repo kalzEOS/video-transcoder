@@ -3383,8 +3383,10 @@ pub async fn run_encode_loop(
                             Ok(()) => {
                                 if stale {
                                     sink.log("  WARNING: Source retained: it changed after it was copied");
-                                } else if settings.output_mode == "replace"
-                                    || (settings.delete_source && !sink.keep_sources_requested())
+                                } else if resumed(batch_control).await
+                                    && (settings.output_mode == "replace"
+                                        || (settings.delete_source
+                                            && !sink.keep_sources_requested()))
                                 {
                                     if let Err(reason) = delivery.remove_source() {
                                         sink.log(&format!("  WARNING: {reason}"));
@@ -3411,7 +3413,10 @@ pub async fn run_encode_loop(
                             }
                         }
                     } else {
-                        if settings.delete_source && !sink.keep_sources_requested() {
+                        if settings.delete_source
+                            && resumed(batch_control).await
+                            && !sink.keep_sources_requested()
+                        {
                             if let Some(path) = &staged_source {
                                 let removed = if source_unchanged(path) {
                                     std::fs::remove_file(path).map_err(|e| e.to_string())

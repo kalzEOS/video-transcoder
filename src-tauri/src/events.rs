@@ -22,6 +22,10 @@ pub trait EventSink: Send + Sync {
     fn keep_sources_requested(&self) -> bool {
         false
     }
+    /// Whether the batch is paused, for steps that run no process to suspend.
+    fn pause_requested(&self) -> bool {
+        false
+    }
     fn log(&self, message: &str);
     fn file_progress(&self, percent: f64, time_secs: f64, total_secs: f64, pass: Option<(u8, u8)>);
     fn batch_progress(&self, current: u32, total: usize);
@@ -64,6 +68,9 @@ impl<T: EventSink> EventSink for std::sync::Arc<T> {
     }
     fn keep_sources_requested(&self) -> bool {
         (**self).keep_sources_requested()
+    }
+    fn pause_requested(&self) -> bool {
+        (**self).pause_requested()
     }
     fn log(&self, message: &str) {
         (**self).log(message)

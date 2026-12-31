@@ -15,6 +15,13 @@ pub fn staging_directory(root: &Path) -> Result<std::path::PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Waits out a pause. Cancelling ends the wait; the caller checks for it.
+async fn hold(sink: &dyn EventSink) {
+    while sink.pause_requested() && !sink.cancellation_requested() {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
 async fn copy_into_pending<R: AsyncRead + Unpin>(
     source: &mut R,
     expected_len: u64,
@@ -30,6 +37,7 @@ async fn copy_into_pending<R: AsyncRead + Unpin>(
     let mut buffer = vec![0u8; 1024 * 1024];
     let mut copied = 0u64;
     loop {
+        hold(sink).await;
         if sink.cancellation_requested() {
             return Err("Delivery cancelled".into());
         }
@@ -51,6 +59,7 @@ async fn copy_into_pending<R: AsyncRead + Unpin>(
     output.flush().await.map_err(|e| e.to_string())?;
     output.sync_all().await.map_err(|e| e.to_string())?;
     drop(output);
+    hold(sink).await;
     if sink.cancellation_requested() {
         return Err("Delivery cancelled".into());
     }
@@ -96,6 +105,43 @@ mod tests {
                 Poll::Ready(Ok(()))
             }
         }
+    }
+
+    struct Paused(std::sync::atomic::AtomicBool);
+    impl EventSink for Paused {
+        fn pause_requested(&self) -> bool {
+            true
+        }
+        fn cancellation_requested(&self) -> bool {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn log(&self, _: &str) {}
+        fn file_progress(&self, _: f64, _: f64, _: f64, _: Option<(u8, u8)>) {}
+        fn batch_progress(&self, _: u32, _: usize) {}
+        fn batch_status(&self, _: &str) {}
+        fn queue_item_updated(&self, _: usize, _: &str) {}
+        fn queue_item_probed(&self, _: usize, _: &crate::queue::QueueItem) {}
+        fn batch_started(&self) {}
+        fn batch_finished(&self, _: u32, _: u32, _: u32, _: &str) {}
+    }
+
+    #[tokio::test]
+    async fn nothing_is_installed_while_paused() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.mkv");
+        std::fs::write(&source, b"original").unwrap();
+        let mut tx = OutputTransaction::new(&source, &source, true).unwrap();
+        let sink = Paused(false.into());
+        {
+            let mut data = &b"new"[..];
+            let copy = copy_into_pending(&mut data, 3, &mut tx, &sink);
+            tokio::pin!(copy);
+            let wait = std::time::Duration::from_millis(600);
+            assert!(tokio::time::timeout(wait, &mut copy).await.is_err());
+            sink.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert!(copy.await.unwrap_err().contains("cancelled"));
+        }
+        assert_eq!(std::fs::read(&source).unwrap(), b"original");
     }
 
     #[tokio::test]
