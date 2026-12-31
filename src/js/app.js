@@ -3177,8 +3177,7 @@
         batchRunning = true;
         skipPostAction = false;
         // A countdown from the batch before must not run during this one.
-        clearCountdownTimer();
-        $('#modal-countdown').classList.remove('visible');
+        if ($('#modal-countdown').classList.contains('visible')) $('#cd-cancel').click();
         for (const radio of radioOutputMode) radio.disabled = true;
         btnPause.textContent = 'Pause';
         jobStatus.textContent = 'Encoding...';

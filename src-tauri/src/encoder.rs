@@ -1324,7 +1324,6 @@ fn metadata_failure(
     false
 }
 
-
 /// Holds the caller while the batch is paused, so no file is replaced or
 /// deleted then. False if the batch was cancelled in the meantime.
 async fn resumed(control: &dyn BatchControl) -> bool {

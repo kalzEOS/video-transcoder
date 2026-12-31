@@ -7,7 +7,7 @@ function harness() {
   const source = fs.readFileSync(__dirname + '/app.js', 'utf8');
   const listeners = {};
   const element = () => ({ textContent: '', style: {},
-    classList: { add() {}, remove() {} }, setAttribute() {} });
+    classList: { add() {}, remove() {}, contains: () => false }, setAttribute() {} });
   const context = vm.createContext({
     listen(name, handler) { listeners[name] = handler; },
     batchHadFailures: false, batchWasCancelled: false, batchRunning: true,
@@ -17,7 +17,7 @@ function harness() {
     selectedRows: new Set(), chkAutoClear: { checked: false },
     announceStatus() {}, updateBatchButtons() {}, radioOutputMode: [],
     stopConfirm: { batchEnded() {} },
-    invoke: async () => {}, console,
+    invoke: async () => {}, console, $: () => element(),
     btnPause: element(), jobStatus: element(), statusCmd: element(), jobFile: element(),
     jobProgressText: element(), progressBar: element(), batchProgressBar: element(),
     progressBarContainer: element(), batchProgressBarContainer: element(),
