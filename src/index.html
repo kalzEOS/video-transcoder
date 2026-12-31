@@ -323,6 +323,23 @@
       <button class="ctx-item" id="ctx-deep-repair" role="menuitem" title="Scans audio and subtitle streams to compute exact byte counts, then derives the video bitrate by subtraction. Also counts video frames. Use for files with severely corrupted metadata.">Deep repair MKV tags</button>
     </div>
 
+    <!-- ═══ Modal: Why a file failed ═══ -->
+    <div class="modal-overlay" id="modal-failure" role="dialog" aria-modal="true" aria-labelledby="failure-title">
+      <div class="modal-box">
+        <div class="modal-title" id="failure-title"></div>
+        <div class="modal-body">
+          <p id="failure-message"></p>
+          <p id="failure-tip"></p>
+          <p id="failure-detail" class="failure-detail"></p>
+          <p>&#10003; The app did not change your original file.</p>
+        </div>
+        <div class="modal-buttons">
+          <button class="btn" id="failure-log">Show log</button>
+          <button class="btn btn-primary" id="failure-ok">OK</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ═══ Modal: Settings (set once) ═══ -->
     <div class="modal-overlay" id="modal-settings" role="dialog" aria-modal="true" aria-labelledby="modal-settings-title">
       <div class="modal-box modal-wide">
@@ -484,23 +501,6 @@
         <div class="modal-buttons">
           <button class="btn" id="close-encoding-cancel">Keep Encoding</button>
           <button class="btn btn-primary" id="close-encoding-anyway">Close Anyway</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ═══ Modal: Why a file failed ═══ -->
-    <div class="modal-overlay" id="modal-failure" role="dialog" aria-modal="true" aria-labelledby="failure-title">
-      <div class="modal-box">
-        <div class="modal-title" id="failure-title"></div>
-        <div class="modal-body">
-          <p id="failure-message"></p>
-          <p id="failure-tip"></p>
-          <p id="failure-detail" class="failure-detail"></p>
-          <p>&#10003; The app did not change your original file.</p>
-        </div>
-        <div class="modal-buttons">
-          <button class="btn" id="failure-log">Show log</button>
-          <button class="btn btn-primary" id="failure-ok">OK</button>
         </div>
       </div>
     </div>
