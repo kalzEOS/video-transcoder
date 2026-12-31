@@ -1338,6 +1338,7 @@ async fn handle_post_encode(
     source_damaged: bool,
     log_writer: &mut Option<std::io::BufWriter<std::fs::File>>,
     write_log: &(dyn Fn(&mut Option<std::io::BufWriter<std::fs::File>>, &str) + Send + Sync),
+    batch_control: &dyn BatchControl,
     sink: &dyn EventSink,
 ) -> bool {
     if sink.cancellation_requested() {
@@ -1558,6 +1559,7 @@ async fn handle_post_encode(
                 // The HDR10+ workspace already holds this job's disk space.
                 metadata.is_some().then_some(temp_parent),
                 sink,
+                &|| batch_control.is_paused(),
             )
             .await
             {
@@ -2844,6 +2846,7 @@ async fn encode_single_file(
         source_damaged.load(std::sync::atomic::Ordering::Relaxed),
         log_writer,
         write_log,
+        batch_control,
         sink,
     )
     .await;

@@ -476,6 +476,7 @@ async fn final_validation_failure_keeps_completed_encode_after_transaction_drop(
         false,
         &mut None,
         &|_, _| {},
+        &crate::test_helpers::NoopBatchControl,
         &sink,
     )
     .await;
@@ -583,6 +584,7 @@ async fn completed_attempt_with_missing_static_hdr_does_not_retry() {
             false,
             &mut None,
             &|_, _| {},
+            &crate::test_helpers::NoopBatchControl,
             &sink,
         )
         .await

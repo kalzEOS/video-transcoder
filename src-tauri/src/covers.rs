@@ -4,11 +4,13 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::events::EventSink;
+use crate::process_control::PauseGuard;
 
 /// The streams of `kind` that are not cover art.
 fn tracks<'a>(probe: &'a Value, kind: &str) -> impl Iterator<Item = &'a Value> {
@@ -158,13 +160,23 @@ fn attach_args(
     args
 }
 
-/// Runs a command to completion, stopping it if the batch is cancelled.
+/// Whether the batch is paused right now.
+type Paused<'a> = &'a (dyn Fn() -> bool + Sync);
+
+/// Runs a command to completion, holding it while the batch is paused and
+/// stopping it if the batch is cancelled.
 async fn run(
     mut command: tokio::process::Command,
     sink: &dyn EventSink,
+    paused: Paused<'_>,
 ) -> Result<Vec<u8>, String> {
-    command.kill_on_drop(true);
-    let output = command.output();
+    command
+        .kill_on_drop(true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = command.spawn().map_err(|e| e.to_string())?;
+    let mut pause = PauseGuard::new(child.id().ok_or("FFmpeg PID unavailable")?);
+    let output = child.wait_with_output();
     tokio::pin!(output);
     loop {
         tokio::select! {
@@ -180,23 +192,28 @@ async fn run(
                 if sink.cancellation_requested() {
                     return Err("cancelled".into());
                 }
+                pause.set(paused())?;
             }
         }
     }
 }
 
-async fn probe(path: &Path, sink: &dyn EventSink) -> Result<Value, String> {
+async fn probe(path: &Path, sink: &dyn EventSink, paused: Paused<'_>) -> Result<Value, String> {
     let mut command = crate::ffmpeg::ffprobe_command();
     command
         .args(["-v", "error", "-show_streams", "-of", "json"])
         .arg(path);
-    serde_json::from_slice(&run(command, sink).await?).map_err(|e| e.to_string())
+    serde_json::from_slice(&run(command, sink, paused).await?).map_err(|e| e.to_string())
 }
 
-async fn ffmpeg(args: Vec<OsString>, sink: &dyn EventSink) -> Result<(), String> {
+async fn ffmpeg(
+    args: Vec<OsString>,
+    sink: &dyn EventSink,
+    paused: Paused<'_>,
+) -> Result<(), String> {
     let mut command = crate::ffmpeg::ffmpeg_command();
     command.args(["-v", "error", "-nostdin", "-y"]).args(args);
-    run(command, sink).await.map(|_| ())
+    run(command, sink, paused).await.map(|_| ())
 }
 
 /// Where to build the new copy. A job that already holds a disk reservation
@@ -210,7 +227,12 @@ impl Scratch {
     fn new(output: &Path, job: Option<&Path>) -> Result<Self, String> {
         let size = std::fs::metadata(output).map_err(|e| e.to_string())?.len();
         if let Some(job) = job {
-            crate::temp_workspace::check_stage(job, Some(output), size, size, "adding cover art")?;
+            let elsewhere = output.parent().filter(|parent| {
+                let key = crate::workspace_registry::filesystem_key;
+                !matches!((key(parent), key(job)), (Ok(a), Ok(b)) if a == b)
+            });
+            let destination = elsewhere.map(|_| output);
+            crate::temp_workspace::check_stage(job, destination, size, size, "adding cover art")?;
             return Ok(Self::Job(job.to_path_buf()));
         }
         let parent = output.parent().filter(|p| !p.as_os_str().is_empty());
@@ -235,12 +257,13 @@ pub async fn carry(
     output: &Path,
     job: Option<&Path>,
     sink: &dyn EventSink,
+    paused: Paused<'_>,
 ) -> Result<(), String> {
-    let wanted = probe(source, sink).await?;
+    let wanted = probe(source, sink, paused).await?;
     if count(&wanted) == 0 {
         return Ok(());
     }
-    let had = probe(output, sink).await?;
+    let had = probe(output, sink, paused).await?;
     let extension = output
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
@@ -281,14 +304,14 @@ pub async fn carry(
             .map(OsString::from),
         );
         args.push(image.clone().into());
-        ffmpeg(args, sink).await?;
+        ffmpeg(args, sink, paused).await?;
         images.push((image, cover));
     }
 
     let rebuilt = scratch.path().join(format!("with-cover.{extension}"));
     let mut args = attach_args(output, &had, &images, mkv);
     args.push(rebuilt.clone().into());
-    ffmpeg(args, sink).await?;
+    ffmpeg(args, sink, paused).await?;
     move_over(&rebuilt, output).map_err(|e| format!("could not replace the encode: {e}"))?;
     let _ = std::fs::remove_file(&rebuilt);
     for (image, _) in &images {
@@ -395,7 +418,9 @@ mod tests {
             }
             make(&args, &output);
             let before = inspect(&output);
-            carry(&source, &output, None, &NoopSink).await.unwrap();
+            carry(&source, &output, None, &NoopSink, &|| false)
+                .await
+                .unwrap();
             let after = inspect(&output);
             assert_eq!(count(&after), 1, "{extension}");
             assert_eq!(flags(&after), flags(&before), "{extension}");
