@@ -398,15 +398,24 @@ tr.status-encoding .status-badge::before { background: var(--accent); animation:
 .btn-primary:disabled { box-shadow: none; }
 
 #btn-start-wrapper { position: relative; display: inline-flex; }
-.start-tooltip {
-  position: absolute; bottom: calc(100% + 7px); left: 50%; transform: translateX(-50%);
-  padding: 5px 9px; border-radius: var(--radius-sm);
-  background: var(--surface-bright); color: var(--text); border: 1px solid var(--glass-border); box-shadow: var(--shadow-pop);
-  font-size: 11px; white-space: nowrap; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity var(--ease); z-index: 80;
+/* Why a button is greyed out; red when it needs something from the user. */
+.action-reason { white-space: nowrap; font-size: 13px; line-height: 1.35; color: var(--text-muted); }
+.action-reason.blocked, .hdr-mode-note.blocked, .themed-list .why {
+  color: color-mix(in srgb, var(--error) 65%, var(--text)); font-weight: 700;
 }
-#btn-start-wrapper:hover .start-tooltip:not(:empty) { opacity: 1; visibility: visible; }
+/* Switches that destroy files: red, with a warning, only while on. */
+#toolbar #chk-delete-source:checked, #modal-settings #chk-overwrite:checked { background: var(--error); }
+.danger-note { display: none; font-size: 13px; font-weight: 700; color: color-mix(in srgb, var(--error) 65%, var(--text)); }
+.checkbox-row:has(input:checked) + .danger-note,
+#destination-bar .form-row:has(input[value="replace"]:checked) + .danger-note { display: block; }
+#radio-output-mode .radio-label:has(input[value="replace"]:checked) { background: var(--error); color: var(--background); }
+/* Close under its own switch, clear of the next setting. */
+#modal-settings .danger-note { margin: calc(-1 * var(--s2)) 0 var(--s4); }
+.danger-note::before, .action-reason.blocked::before, .hdr-mode-note.blocked::before { content: '\26A0  '; }
 
 /* ═══ Transport (bottom): status + log ═══ */
+#status-strip:not(.is-paused) #job-paused, #status-strip.is-paused #job-status,
+#status-strip.is-between :is(#job-file, #job-progress-text) { display: none; }
 #bottom-panel { flex-shrink: 0; display: flex; flex-direction: column; background: var(--glass-strip-bg); border-top: 1px solid var(--glass-border); box-shadow: 0 -2px 12px rgba(0,0,0,0.18); z-index: 10; }
 #status-strip { display: flex; align-items: center; gap: var(--s4); padding: 0 var(--s5); min-height: 46px; }
 #status-strip-info { flex: 1 1 auto; display: flex; align-items: center; gap: var(--s3); min-width: 0; overflow: hidden; }

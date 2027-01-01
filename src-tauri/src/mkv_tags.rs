@@ -796,6 +796,8 @@ async fn count_frames_with_progress(
         crate::encoder::spawn_stderr_reader(stderr, &progress, stderr_log.clone(), "mkv_tags")
     });
 
+    let mut pause = child.id().map(crate::process_control::PauseGuard::new);
+
     // Poll for progress updates
     let mut last_pct: i32 = -1;
     loop {
@@ -803,6 +805,9 @@ async fn count_frames_with_progress(
             Ok(Some(_)) => break,
             Ok(None) => {}
             Err(_) => break,
+        }
+        if let Some(pause) = pause.as_mut() {
+            pause.set(sink.pause_requested() && !sink.cancellation_requested())?;
         }
 
         if duration_secs > 0.0 {

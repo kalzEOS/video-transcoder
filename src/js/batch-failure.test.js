@@ -17,7 +17,8 @@ function harness() {
     selectedRows: new Set(), chkAutoClear: { checked: false },
     announceStatus() {}, updateBatchButtons() {}, radioOutputMode: [],
     stopConfirm: { batchEnded() {} },
-    intake: { settled: async read => read() }, batchNumber: 0, contextMenu: element(), syncSelectAll() {},
+    intake: { settled: async read => read() }, batchNumber: 0, batchOnly: null, contextMenu: element(), syncSelectAll() {},
+    selHdrMode: { selectedOptions: [{ disabled: false }] },
     invoke: async () => {}, console, $: () => element(),
     btnPause: element(), jobStatus: element(), statusCmd: element(), jobFile: element(),
     jobProgressText: element(), progressBar: element(), batchProgressBar: element(),
@@ -54,6 +55,13 @@ test('successful batches still continue new files; manual restart clears failure
   assert.equal(h.context.batchHadFailures, false);
   await h.finish(0);
   assert.equal(h.context.starts, 1);
+});
+
+test('new files that cannot take the chosen HDR mode wait for Start', async () => {
+  const h = harness();
+  h.context.selHdrMode.selectedOptions[0].disabled = true;
+  await h.finish(0);
+  assert.equal(h.context.starts, 0);
 });
 
 test('user cancellation continues to block automatic continuation', async () => {

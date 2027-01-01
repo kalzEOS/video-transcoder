@@ -8,7 +8,7 @@ function harness() {
     queueData:[{id:'a',status:'Pending'},{id:'b',status:'Pending'}],
     queueBody:{children:[]},currentEncodingIndex:-1,selectedRows:new Set(),refreshes:0,
     scheduleQueueRefresh(){context.refreshes++;},scheduleQueueRender(){},renderQueue(){},updateBatchButtons(){},
-    failureLog:{status(){}},markRowFailure(){}});
+    failureLog:{status(){}},stopConfirm:{encoding(){},fileChanged(){}},markRowFailure(){}});
   const start=source.indexOf("      listen('queue-item-updated'");
   const end=source.indexOf('// Batch started',start);
   vm.runInContext(source.slice(start,end),context);

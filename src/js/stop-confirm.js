@@ -5,6 +5,11 @@ const STOP_WARNINGS = {
     body: 'The work done on this file will be thrown away and the next file starts. Its source file is not touched.' },
   cancel: { title: 'Cancel encoding?', confirm: 'Cancel Encoding',
     body: 'The work done on the current file will be thrown away and no more files will be encoded. Finished files are kept.' },
+  skipSelected: ({ count, current }) => ({
+    title: count === 1 ? 'Skip the ticked file?' : `Skip ${count} ticked files?`,
+    confirm: 'Skip Selected',
+    body: (current ? 'The work done on the current file will be thrown away. ' : 'The file being converted carries on. ')
+      + 'Skipped files are not converted, and their source files are not touched.' }),
 };
 
 function createStopConfirm(show, hide) {
@@ -17,18 +22,21 @@ function createStopConfirm(show, hide) {
     resolve(yes);
   }
   return {
-    ask(kind) {
+    ask(kind, detail) {
       if (pending) return Promise.resolve(false);
       return new Promise(resolve => {
-        pending = { kind, resolve };
-        show(STOP_WARNINGS[kind]);
+        pending = { kind, detail, resolve };
+        const warning = STOP_WARNINGS[kind];
+        show(typeof warning === 'function' ? warning(detail) : warning);
       });
     },
     answer,
     // The app has its own question: this one must not sit under it.
     interrupted() { answer(false); },
-    // "Skip" meant the file that was encoding when it was asked, not the next.
-    fileChanged() { if (pending?.kind === 'skip') answer(false); },
+    // A question that would discard the current file is about that file only.
+    fileChanged() { if (pending?.kind === 'skip' || pending?.detail?.current) answer(false); },
+    // A ticked file has started, so "the current file carries on" is no longer true.
+    encoding(id) { if (pending?.detail?.ids?.includes(id)) answer(false); },
     // True if the batch ran out while Cancel was still being asked about.
     batchEnded() {
       const askedToCancel = pending?.kind === 'cancel';

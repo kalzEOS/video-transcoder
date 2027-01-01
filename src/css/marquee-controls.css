@@ -97,4 +97,7 @@ input[type="number"]::-webkit-inner-spin-button:hover { background-color: color-
 .themed-list [role="option"] { padding: 7px 12px; border-radius: 6px; cursor: pointer; }
 .themed-list [aria-selected="true"] { font-weight: 700; color: var(--accent); }
 .themed-list [role="option"].active { background: var(--primary); color: var(--text-on-primary); }
-.themed-list [aria-disabled="true"] { opacity: 0.4; cursor: default; }
+.themed-list [aria-disabled="true"] { cursor: default; }
+.themed-list [aria-disabled="true"].active { background: none; color: inherit; }
+.themed-list [aria-disabled="true"] > span { opacity: 0.4; }
+.themed-list .why { display: block; max-width: 220px; white-space: normal; font-size: 11px; line-height: 1.35; }

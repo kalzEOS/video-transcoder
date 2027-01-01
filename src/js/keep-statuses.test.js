@@ -12,7 +12,7 @@ test('a re-fetch during a batch keeps the statuses already shown', () => {
 // A function app.js calls from another file only exists if the page loads that file.
 test('the page loads the helpers before app.js', () => {
   const page = require('node:fs').readFileSync(__dirname + '/../index.html', 'utf8');
-  for (const name of ['keep-statuses', 'context-menu', 'pending-work', 'system-theme']) {
+  for (const name of ['keep-statuses', 'context-menu', 'pending-work', 'system-theme', 'batch-buttons']) {
     const at = page.indexOf(`src="js/${name}.js"`);
     assert.ok(at >= 0 && at < page.indexOf('src="js/app.js"'), name);
   }
