@@ -3129,6 +3129,8 @@ pub async fn run_encode_loop(
     // Declared outside the loop so cleanup runs even if `break 'outer` exits early.
     let mut wave_staging_contexts: Vec<(usize, StagingContext, String)> = Vec::new();
     let mut source_stamps = std::collections::HashMap::new();
+    // Skipped while being copied in: they are reported when their turn comes.
+    let mut skipped_in_copy = std::collections::HashSet::new();
     // Only these unique directories belong to this batch. Remove empty ones
     // at exit; never recursively remove completed/recovery outputs.
     let mut owned_staging_dirs = Vec::new();
@@ -3184,6 +3186,10 @@ pub async fn run_encode_loop(
                     continue;
                 }
 
+                // The file being copied is the current one, so Skip can stop it.
+                batch_control.clear_cancel_current();
+                batch_control.file_started(&queue[idx].id);
+
                 let original_path = queue[idx].full_path.clone();
                 let input_dir = staging_dir.join(idx.to_string());
                 owned_staging_dirs.push(input_dir.clone());
@@ -3206,7 +3212,12 @@ pub async fn run_encode_loop(
                     wave_staging_contexts.push((idx, ctx, original_path));
                 }
                 // If staging fails, the file keeps its remote path and will be encoded in-place
+                if batch_control.should_cancel_current() && !batch_control.should_cancel_all() {
+                    skipped_in_copy.insert(idx);
+                    sink.queue_item_updated(idx, "Skipped");
+                }
             }
+            batch_control.clear_cancel_current();
         }
 
         // ── Encode each file in this work unit ────────────────
@@ -3224,7 +3235,7 @@ pub async fn run_encode_loop(
             }
             batch_control.clear_cancel_current();
             batch_control.file_started(&queue[idx].id);
-            if batch_control.skip_requested(&queue[idx].id) {
+            if skipped_in_copy.contains(&idx) || batch_control.skip_requested(&queue[idx].id) {
                 file_counter += 1;
                 sink.batch_progress(file_counter, total);
                 queue[idx].status = QueueItemStatus::Skipped;
@@ -3533,7 +3544,9 @@ pub async fn run_encode_loop(
 
     // Files skipped ahead of their turn, when Cancel all ended the run first.
     for (idx, item) in queue.iter_mut().enumerate() {
-        if item.status == QueueItemStatus::Pending && batch_control.skip_requested(&item.id) {
+        if item.status == QueueItemStatus::Pending
+            && (skipped_in_copy.contains(&idx) || batch_control.skip_requested(&item.id))
+        {
             item.status = QueueItemStatus::Skipped;
             sink.queue_item_updated(idx, "Skipped");
             skip_count += 1;

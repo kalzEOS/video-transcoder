@@ -78,12 +78,17 @@ pub fn apply_probe(
     } else {
         queue.iter().position(matches)?
     };
+    // Skipped while being analyzed: it stays skipped.
+    let skipped = queue[index].status == QueueItemStatus::Skipped;
     match result {
         Ok(probe) => {
             queue[index].probe = probe.clone();
             queue[index].status = QueueItemStatus::Pending;
         }
         Err(_) => queue[index].status = QueueItemStatus::Failed,
+    }
+    if skipped {
+        queue[index].status = QueueItemStatus::Skipped;
     }
     Some((index, queue[index].clone()))
 }
@@ -321,6 +326,9 @@ mod tests {
         let (index, _) = apply_probe(&mut queue, 0, &id, &path, &result).unwrap();
         assert_eq!(index, 1);
         assert_eq!(queue[1].probe.video_codec, "hevc");
+        queue[1].status = QueueItemStatus::Skipped;
+        apply_probe(&mut queue, 1, &id, &path, &result).unwrap();
+        assert_eq!(queue[1].status, QueueItemStatus::Skipped);
         queue.remove(1);
         queue.push(make_item("first.mkv", QueueItemStatus::Pending));
         assert_ne!(id, queue[1].id);
