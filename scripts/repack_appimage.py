@@ -19,6 +19,14 @@ def digest(path):
     return result.hexdigest()
 
 
+def remove_host_graphics_libraries(appdir):
+    # The build host's Wayland/EGL/GBM libraries clash with newer drivers (Arch,
+    # Fedora): "EGL_BAD_PARAMETER" and a blank window. Use the system's own.
+    for pattern in ('libwayland-*.so*', 'libEGL*.so*', 'libgbm*.so*'):
+        for library in appdir.rglob(pattern):
+            library.unlink()
+
+
 def prepare_permissions(appdir):
     # AppImage extraction/mkdir obey the build host's umask. The distributed
     # bundle must remain accessible to other users. Operate only on this
@@ -63,6 +71,7 @@ def main():
         if args.binary:
             shutil.copy2(args.binary, appdir / 'usr/bin/video-transcoder')
         prepare(appdir)
+        remove_host_graphics_libraries(appdir)
         prepare_permissions(appdir)
         offset = int(subprocess.check_output([str(runtime_source), '--appimage-offset']))
         if not 0 < offset < min(runtime_source.stat().st_size, 4 * 1024 * 1024):
