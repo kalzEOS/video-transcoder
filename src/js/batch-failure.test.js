@@ -12,13 +12,14 @@ function harness() {
     listen(name, handler) { listeners[name] = handler; },
     batchHadFailures: false, batchWasCancelled: false, batchRunning: true,
     queueData: [{ status: 'Pending' }], starts: 0,
-    startBatch() { context.starts++; }, fetchQueue: async () => {}, renderQueue() {},
+    startBatch(auto, skip, only) { context.starts++; context.only = only; }, fetchQueue: async () => {}, renderQueue() {},
     document: { title: '', querySelector: () => null }, defaultTitle: 'HISTV',
     selectedRows: new Set(), chkAutoClear: { checked: false },
     announceStatus() {}, updateBatchButtons() {}, radioOutputMode: [],
     stopConfirm: { batchEnded() {} },
     intake: { settled: async read => read() }, batchNumber: 0, batchOnly: null, contextMenu: element(), syncSelectAll() {},
-    selHdrMode: { selectedOptions: [{ disabled: false }] },
+    selHdrMode: { value: 'auto' }, chkCompat: { checked: false },
+    hdrCanTake: require('./hdr-options.js').hdrCanTake,
     invoke: async () => {}, console, $: () => element(),
     btnPause: element(), jobStatus: element(), statusCmd: element(), jobFile: element(),
     jobProgressText: element(), progressBar: element(), batchProgressBar: element(),
@@ -59,9 +60,20 @@ test('successful batches still continue new files; manual restart clears failure
 
 test('new files that cannot take the chosen HDR mode wait for Start', async () => {
   const h = harness();
-  h.context.selHdrMode.selectedOptions[0].disabled = true;
+  h.context.selHdrMode.value = 'hdr10';
+  h.context.queueData = [{ id: 'sdr', status: 'Pending', videoCodec: 'h264' }];
   await h.finish(0);
   assert.equal(h.context.starts, 0);
+});
+
+test('one file that cannot take the HDR mode does not hold the others back', async () => {
+  const h = harness();
+  h.context.selHdrMode.value = 'hdr10';
+  h.context.queueData = [{ id: 'sdr', status: 'Pending', videoCodec: 'h264' },
+    { id: 'hdr', status: 'Pending', videoCodec: 'hevc', isHdr: true, colorTransfer: 'smpte2084', videoFormat: { bitDepth: 10 } }];
+  await h.finish(0);
+  assert.equal(h.context.starts, 1);
+  assert.deepEqual([...h.context.only], ['hdr']);
 });
 
 test('user cancellation continues to block automatic continuation', async () => {

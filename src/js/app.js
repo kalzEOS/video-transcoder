@@ -30,9 +30,11 @@
 let startAsking = false;           // a start is still waiting on its questions
 let batchPaused = false;
 let fileOver = false;              // the last file has ended, the next not begun
+    let copying = false;               // network files are being copied in
     let batchNumber = 0;               // tells a waiting handler that another batch began
     const intake = createPendingWork();
     let pendingOnly = null;            // chosen files of the start being prepared
+    let pendingWhole = false;          // those files are a follow-on of "Start all"
     let batchOnly = null;              // chosen files of the last batch, null for all
     let batchIds = new Set();          // the files that batch holds
     const buttons = () => batchButtons(queueData, selectedRows,
@@ -2507,7 +2509,7 @@ let fileOver = false;              // the last file has ended, the next not begu
           return;
         }
         const current = skipIds.includes(queueData[currentEncodingIndex]?.id);
-        if (await stopConfirm.ask('skipSelected', { count: skipIds.length, current, ids: skipIds })) {
+        if (await stopConfirm.ask('skipSelected', { count: skipIds.length, current, copying, ids: skipIds })) {
           invoke('skip_files', { ids: skipIds });
           untick(skipIds);
         }
@@ -2557,8 +2559,7 @@ let fileOver = false;              // the last file has ended, the next not begu
       const hdrIssue = selectedOption?.disabled ? selectedOption.title : '';
       const labels = waitingLabels(queueData, batchRunning || batchStarting
         ? { only: batchOnly !== null, ids: batchIds, cancelled: batchWasCancelled,
-          held: Boolean(hdrModeAvailability(queueData.filter(item => !batchIds.has(item.id)),
-            chkCompat.checked)[`${selHdrMode.value}Reason`]) } : null);
+          canTake: item => hdrCanTake(item, selHdrMode.value, chkCompat.checked) } : null);
       labels.forEach((label, i) => {
         const text = label && queueBody.children[i]?.children[8]?.firstChild?.lastChild;
         if (text && text.textContent !== label) text.textContent = label;
@@ -2618,22 +2619,23 @@ let fileOver = false;              // the last file has ended, the next not begu
     }
 
     // ── Start batch (§10.1) ──
-    async function startBatch(autoContinue = false, skipPreflight = false) {
+    async function startBatch(autoContinue = false, skipPreflight = false, followOn = null) {
       // One at a time: a second start would replace the first one's chosen files.
       if (startAsking) return;
       startAsking = true;
       let waiting = false;
       try {
-        waiting = await askThenStart(autoContinue, skipPreflight);
+        waiting = await askThenStart(autoContinue, skipPreflight, followOn);
       } finally {
         startAsking = waiting;
       }
     }
 
     // True if it leaves a question open, whose buttons finish the job.
-    async function askThenStart(autoContinue, skipPreflight) {
+    async function askThenStart(autoContinue, skipPreflight, followOn) {
       // Read the ticks now: the questions that follow leave time to change them.
-      pendingOnly = autoContinue ? null : buttons().startOnly;
+      pendingOnly = autoContinue ? followOn : buttons().startOnly;
+      pendingWhole = autoContinue;
       const allowed = await destructiveGate({
         deleteSource: chkDeleteSource.checked,
         replaceSource: getOutputMode() === 'replace',
@@ -2685,13 +2687,13 @@ let fileOver = false;              // the last file has ended, the next not begu
 
     async function doStartBatch() {
       batchStarting = true;
-      batchOnly = pendingOnly;
-      batchIds = new Set(batchOnly ?? queueData
+      batchOnly = pendingWhole ? null : pendingOnly;
+      batchIds = new Set(pendingOnly ?? queueData
         .filter(item => (item.status || '').toLowerCase() === 'pending').map(item => item.id));
       updateBatchButtons();
       try {
         await invoke('start_batch', {
-          only: batchOnly,
+          only: pendingOnly,
           settings: {
             outputFolder: txtOutputFolder.value,
             outputMode: getOutputMode(),
@@ -3323,7 +3325,7 @@ let fileOver = false;              // the last file has ended, the next not begu
         batchHadFailures = false;
         batchRunning = true;
         batchStarting = false;
-        batchPaused = fileOver = false;
+        batchPaused = fileOver = copying = false;
         batchNumber++;
         batchWasCancelled = false;
         skipPostAction = false;
@@ -3341,7 +3343,7 @@ let fileOver = false;              // the last file has ended, the next not begu
       listen('batch-progress', (event) => {
         stopConfirm.fileChanged();
         failureLog.nextFile();
-        batchPaused = fileOver = false;
+        batchPaused = fileOver = copying = false;
         updateBatchButtons();
         const { current, total } = event.payload;
         batchCurrentFile = current;
@@ -3377,9 +3379,15 @@ let fileOver = false;              // the last file has ended, the next not begu
 
       // Wave progress (Phase 3)
       listen('wave-progress', (event) => {
+        // A network copy has moved to another file: a Skip question is stale.
+        stopConfirm.fileChanged();
+        // The file being copied can be skipped, so this is not "between files".
+        copying = true;
+        fileOver = false;
+        updateBatchButtons();
         const { wave, totalWaves, fileInWave, waveSize } = event.payload;
         if (totalWaves > 0) {
-          jobStatus.textContent = `Wave ${wave}/${totalWaves} [${fileInWave}/${waveSize} files] - Encoding file ${batchCurrentFile} of ${batchTotalFiles}`;
+          jobStatus.textContent = `Wave ${wave}/${totalWaves} [${fileInWave}/${waveSize} files] - Copying from the network`;
         }
       });
 
@@ -3452,9 +3460,10 @@ let fileOver = false;              // the last file has ended, the next not begu
         if (!batchRunning && !batchStarting && !batchWasCancelled && !batchHadFailures && !batchOnly) {
           const pending = queueData.filter(i => (i.status || '').toLowerCase() === 'pending');
           // A file added since then waits for Start, which asks before deleting.
-          // Nor with an HDR choice they cannot take: the reason then shows by Start.
-          if (pending.length && pending.every(i => added.has(i.id)) && !selHdrMode.selectedOptions[0]?.disabled) {
-            startBatch(true, true);
+          // Files that cannot take the HDR choice are left, and Start then says why.
+          const able = pending.filter(i => hdrCanTake(i, selHdrMode.value, chkCompat.checked));
+          if (able.length && able.every(i => added.has(i.id))) {
+            startBatch(true, true, able.length === pending.length ? null : able.map(i => i.id));
           }
         }
         batchWasCancelled = false;
@@ -3523,10 +3532,10 @@ let fileOver = false;              // the last file has ended, the next not begu
         await intake.settled(fetchQueue);
         if (finished !== batchNumber) return;
         // Files left out of a chosen batch are not waiting for anything.
-        const pending = !batchOnly && queueData.some(i => (i.status || '').toLowerCase() === 'pending');
+        const pending = batchOnly ? [] : queueData.filter(i => (i.status || '').toLowerCase() === 'pending');
         // Nor are files that cannot take the HDR mode: no batch will start them.
-        const held = pending && Boolean(hdrModeAvailability(queueData, chkCompat.checked)[`${selHdrMode.value}Reason`]);
-        const waiting = pending && !held;
+        const waiting = pending.some(i => hdrCanTake(i, selHdrMode.value, chkCompat.checked));
+        const held = pending.length > 0 && !waiting;
         if (skipPostAction || batchRunning || batchStarting) return;
         if (waiting && !batchHadFailures) return;
         if (held) appendLog('[post-batch] Some files were not converted: they cannot use the chosen HDR mode.');

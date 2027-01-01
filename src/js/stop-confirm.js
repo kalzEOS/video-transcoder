@@ -5,10 +5,11 @@ const STOP_WARNINGS = {
     body: 'The work done on this file will be thrown away and the next file starts. Its source file is not touched.' },
   cancel: { title: 'Cancel encoding?', confirm: 'Cancel Encoding',
     body: 'The work done on the current file will be thrown away and no more files will be encoded. Finished files are kept.' },
-  skipSelected: ({ count, current }) => ({
+  skipSelected: ({ count, current, copying }) => ({
     title: count === 1 ? 'Skip the ticked file?' : `Skip ${count} ticked files?`,
     confirm: 'Skip Selected',
-    body: (current ? 'The work done on the current file will be thrown away. ' : 'The file being converted carries on. ')
+    body: (current ? 'The work done on the current file will be thrown away. ' : copying ? 'A ticked file that is being copied is dropped. '
+        : 'The file being converted carries on. ')
       + 'Skipped files are not converted, and their source files are not touched.' }),
 };
 

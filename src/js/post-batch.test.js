@@ -14,7 +14,7 @@ async function run(synced, state = {}) {
     queueData: [{ status: 'Done' }], started: [], skipPostAction: false,
     batchRunning: false, batchStarting: false, batchHadFailures: false,
     appendLog() {}, chkCompat: { checked: false }, selHdrMode: { value: 'auto' },
-    hdrModeAvailability: require('./hdr-options.js').hdrModeAvailability, intake: { settled: async read => read() }, batchNumber: 0, batchOnly: null, ...state,
+    hdrCanTake: require('./hdr-options.js').hdrCanTake, intake: { settled: async read => read() }, batchNumber: 0, batchOnly: null, ...state,
     startCountdown(action) { context.started.push(action); },
     async fetchQueue() { context.queueData = synced; },
   });

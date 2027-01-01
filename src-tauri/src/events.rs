@@ -22,10 +22,6 @@ pub trait EventSink: Send + Sync {
     fn keep_sources_requested(&self) -> bool {
         false
     }
-    /// Cancel all, as opposed to a Skip of the current file.
-    fn cancel_all_requested(&self) -> bool {
-        false
-    }
     /// Whether the batch is paused, for steps that run no process to suspend.
     fn pause_requested(&self) -> bool {
         false

@@ -807,7 +807,10 @@ mod gui_commands {
                 // Added during the batch: the loop will not reach it, and counts
                 // it in the summary through `skipped_outside_batch`.
                 if !b.batch_ids.contains(&id) {
-                    if q[index].status != QueueItemStatus::Pending {
+                    if !matches!(
+                        q[index].status,
+                        QueueItemStatus::Pending | QueueItemStatus::Probing
+                    ) {
                         continue;
                     }
                     q[index].status = QueueItemStatus::Skipped;

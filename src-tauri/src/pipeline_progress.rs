@@ -17,9 +17,6 @@ impl EventSink for PipelineSink<'_> {
     fn pause_requested(&self) -> bool {
         self.control.is_paused()
     }
-    fn cancel_all_requested(&self) -> bool {
-        self.control.should_cancel_all()
-    }
     fn keep_sources_requested(&self) -> bool {
         self.inner.keep_sources_requested()
     }

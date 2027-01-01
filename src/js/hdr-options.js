@@ -32,4 +32,9 @@ function hdrModeAvailability(items, compatibilityMode) {
   return { hdr10Reason, hdr10plusReason };
 }
 
-if (typeof module !== 'undefined') module.exports = { createCompatHdrMemory, hdrModeAvailability };
+// Whether one file can be converted with the chosen HDR mode.
+function hdrCanTake(item, mode, compatibilityMode) {
+  return !hdrModeAvailability([item], compatibilityMode)[`${mode}Reason`];
+}
+
+if (typeof module !== 'undefined') module.exports = { createCompatHdrMemory, hdrModeAvailability, hdrCanTake };

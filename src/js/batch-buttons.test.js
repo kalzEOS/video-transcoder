@@ -72,9 +72,9 @@ test('HDR choices are judged by the files that would be converted', () => {
 });
 
 test('added files that cannot take the chosen settings read Ready', () => {
-  const list = ['Encoding', 'Pending'].map((status, i) => ({ id: 'f' + i, status }));
-  const run = { only: false, ids: new Set(['f0']), held: true };
-  assert.deepStrictEqual(waitingLabels(list, run), [null, 'Ready']);
+  const list = ['Encoding', 'Pending', 'Pending'].map((status, i) => ({ id: 'f' + i, status }));
+  const run = { only: false, ids: new Set(['f0']), canTake: item => item.id === 'f2' };
+  assert.deepStrictEqual(waitingLabels(list, run), [null, 'Ready', 'Queued']);
 });
 
 test('Skip current is off while paused between files', () => {
@@ -90,4 +90,11 @@ test('Start selected waits until every ticked file has been analyzed', () => {
   assert.strictEqual(batchButtons(list, new Set([0, 1])).reading, true);
   assert.strictEqual(batchButtons(list, new Set([0, 2])).reading, false);
   assert.strictEqual(batchButtons(list, new Set()).reading, false);
+});
+
+test('a file still being analyzed can be skipped during a run of all files', () => {
+  const list = ['Encoding', 'Probing'].map((status, i) => ({ id: 'f' + i, status }));
+  const run = { only: false, ids: new Set(['f0']) };
+  assert.deepStrictEqual(batchButtons(list, new Set([1]), run).skipIds, ['f1']);
+  assert.deepStrictEqual(batchButtons(list, new Set([1]), { ...run, only: true }).skipIds, []);
 });

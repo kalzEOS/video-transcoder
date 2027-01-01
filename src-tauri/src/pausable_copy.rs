@@ -56,7 +56,7 @@ mod tests {
             inner: &NoopSink,
             control: &control,
         };
-        let stop = || sink.cancel_all_requested();
+        let stop = || sink.cancellation_requested();
 
         let held = tokio::time::timeout(
             std::time::Duration::from_millis(500),

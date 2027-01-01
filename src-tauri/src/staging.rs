@@ -109,8 +109,7 @@ impl StagingContext {
         ));
 
         let start = std::time::Instant::now();
-        // Skip does not stop a copy: it is not yet working on one file.
-        let stop = || sink.cancel_all_requested();
+        let stop = || sink.cancellation_requested();
         match crate::pausable_copy::copy(source_path, &staged_path, sink, &stop).await {
             Ok(_) => {
                 let elapsed = start.elapsed().as_secs();
