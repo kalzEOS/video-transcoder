@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 import unittest
 from appimage_layout import PROJECT, prepare, verify, png_size, desktop_values
-from repack_appimage import prepare_permissions
+from repack_appimage import prepare_permissions, remove_host_graphics_libraries
 
 APP_ID = 'com.kalzi.videotranscoder'
 
@@ -37,6 +37,14 @@ class AppImageLayoutTests(unittest.TestCase):
         for size in [32, 128, 256, 512]:
             self.assertEqual(png_size(self.root / f'usr/share/icons/hicolor/{size}x{size}/apps/{APP_ID}.png'), (size, size))
         self.assertFalse((self.root / 'usr/share/icons/hicolor/index.theme').exists())
+
+    def test_host_graphics_libraries_are_left_out(self):
+        lib = self.root / 'usr/lib'
+        lib.mkdir(parents=True)
+        for name in ['libwayland-client.so.0', 'libEGL.so.1', 'libgbm.so.1', 'libgtk-3.so.0']:
+            (lib / name).write_bytes(b'library')
+        remove_host_graphics_libraries(self.root)
+        self.assertEqual([path.name for path in lib.iterdir()], ['libgtk-3.so.0'])
 
     def test_restrictive_build_permissions_do_not_make_bundle_private(self):
         self.root.chmod(0o700)

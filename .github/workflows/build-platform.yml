@@ -293,14 +293,6 @@ jobs:
           cp /usr/share/doc/gpac/copyright squashfs-root/usr/share/licenses/gpac/ || cp /usr/share/doc/libgpac11/copyright squashfs-root/usr/share/licenses/gpac/
           cp THIRD-PARTY-LICENCES squashfs-root/
 
-          # Remove bundled Wayland/EGL/GBM libraries so the host's native
-          # GPU driver stack is used. The build host (Ubuntu 22.04) bundles
-          # Mesa libs that conflict with rolling-release distros (Arch,
-          # CachyOS, Fedora), causing "EGL_BAD_PARAMETER" on Wayland.
-          find squashfs-root -name 'libwayland-*.so*' -delete
-          find squashfs-root -name 'libEGL*.so*' -delete
-          find squashfs-root -name 'libgbm*.so*' -delete
-
           # Use the same relocatable identity/layout checks for full bundles.
           python3 scripts/repack_appimage.py --appdir squashfs-root --runtime-from "$APPIMAGE" --output artefacts/video-transcoder-linux-full.AppImage --appimagetool "$PWD/appimagetool"
 
