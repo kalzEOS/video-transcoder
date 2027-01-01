@@ -17,6 +17,9 @@ impl EventSink for PipelineSink<'_> {
     fn pause_requested(&self) -> bool {
         self.control.is_paused()
     }
+    fn cancel_all_requested(&self) -> bool {
+        self.control.should_cancel_all()
+    }
     fn keep_sources_requested(&self) -> bool {
         self.inner.keep_sources_requested()
     }
@@ -83,7 +86,11 @@ impl EventSink for PipelineSink<'_> {
     }
 }
 
+/// Between steps of in-process work: waits out a pause, then reports a cancel.
 pub fn check(sink: &dyn EventSink) -> std::io::Result<()> {
+    while sink.pause_requested() && !sink.cancellation_requested() {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     if sink.cancellation_requested() {
         Err(std::io::Error::new(
             std::io::ErrorKind::Interrupted,
@@ -106,8 +113,8 @@ pub async fn metadata_work<F: std::future::Future>(future: F) -> F::Output {
     }
 }
 
-/// Drain stderr concurrently, poll cancellation, and reap the child before
-/// returning, so TempDir cleanup never races a live metadata subprocess.
+/// Drain stderr concurrently, hold the child while paused, poll cancellation,
+/// and reap the child before returning, so TempDir cleanup never races a live metadata subprocess.
 pub async fn wait_output(
     mut child: tokio::process::Child,
     sink: &dyn EventSink,
@@ -133,11 +140,17 @@ pub async fn wait_output(
         }
         tail
     });
+    // A child that has already been reaped has no id, and nothing to suspend.
+    let mut pause = child.id().map(crate::process_control::PauseGuard::new);
     let result = loop {
         if sink.cancellation_requested() {
+            drop(pause.take()); // resumes it, while the id is still its own
             let _ = child.kill().await;
             let _ = child.wait().await;
             break Err("Cancelled".to_string());
+        }
+        if let Some(pause) = pause.as_mut() {
+            pause.set(sink.pause_requested())?;
         }
         tokio::select! {
             status = child.wait() => break status.map_err(|e| e.to_string()),
@@ -265,6 +278,38 @@ mod tests {
         control.cancel_current.store(false, Ordering::SeqCst);
         control.cancel_all.store(true, Ordering::SeqCst);
         assert!(sink.cancellation_requested());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nothing_moves_on_while_paused() {
+        let control = Arc::new(CancellableBatchControl::new());
+        control.paused.store(true, Ordering::SeqCst);
+        let release = control.clone();
+        let resume = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            release.paused.store(false, Ordering::SeqCst);
+        });
+        let sink = PipelineSink {
+            inner: &crate::test_helpers::NoopSink,
+            control: control.as_ref(),
+        };
+        let child = tokio::process::Command::new("sleep")
+            .arg("0.3")
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        // Stopped at once, so its 0.3 s sleep cannot be seen to end early.
+        let result = wait_output(child, &sink).await.unwrap();
+        assert!(result.status.success());
+        assert!(started.elapsed() >= std::time::Duration::from_millis(850));
+        resume.join().unwrap();
+
+        control.paused.store(true, Ordering::SeqCst);
+        control.cancel_all.store(true, Ordering::SeqCst);
+        // Cancel gets through a pause.
+        assert!(check(&sink).is_err());
     }
 
     #[cfg(unix)]

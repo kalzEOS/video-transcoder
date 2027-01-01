@@ -29,7 +29,7 @@ test('only compatible queued sources enable HDR10+ while early metadata absence 
   assert.match(hdrModeAvailability([file, { ...file, videoCodec: 'av1' }], false).hdr10plusReason, /HEVC/);
   assert.match(hdrModeAvailability([file], true).hdr10Reason, /Compatibility/);
   assert.match(hdrModeAvailability([{ ...file, videoFormat: { bitDepth: 8 } }], false).hdr10Reason, /10-bit/);
-  assert.match(hdrModeAvailability([{ ...file, isHdr: false, colorTransfer: 'bt709' }], false).hdr10plusReason, /HDR10\/PQ/);
-  assert.match(hdrModeAvailability([{ ...file, videoCodec: 'h264' }], false).hdr10Reason, /supported HDR encoder/);
+  assert.match(hdrModeAvailability([{ ...file, isHdr: false, colorTransfer: 'bt709' }], false).hdr10plusReason, /HDR10 videos/);
+  assert.match(hdrModeAvailability([{ ...file, videoCodec: 'h264' }], false).hdr10Reason, /not H\.264/);
   assert.equal(hdrModeAvailability([{ ...file, fullPath: '/tmp/movie.m2ts' }], false).hdr10plusReason, '');
 });

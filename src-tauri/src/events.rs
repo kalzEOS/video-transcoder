@@ -22,6 +22,10 @@ pub trait EventSink: Send + Sync {
     fn keep_sources_requested(&self) -> bool {
         false
     }
+    /// Cancel all, as opposed to a Skip of the current file.
+    fn cancel_all_requested(&self) -> bool {
+        false
+    }
     /// Whether the batch is paused, for steps that run no process to suspend.
     fn pause_requested(&self) -> bool {
         false
@@ -134,6 +138,16 @@ impl<T: EventSink> EventSink for std::sync::Arc<T> {
 /// `AtomicBool` fields (signal-handler-safe) and TTY prompts or flag-based
 /// defaults.
 pub trait BatchControl: Send + Sync {
+    /// The file the loop is about to work on.
+    fn file_started(&self, _id: &str) {}
+    /// True if this file was asked to be skipped, before or during its turn.
+    fn skip_requested(&self, _id: &str) -> bool {
+        false
+    }
+    /// Files skipped that the loop never held, such as ones added mid-batch.
+    fn skipped_outside_batch(&self) -> u32 {
+        0
+    }
     // ── Cancellation / pause ───────────────────────────────────
     fn should_cancel_current(&self) -> bool;
     fn should_cancel_all(&self) -> bool;

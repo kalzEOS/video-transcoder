@@ -13,6 +13,9 @@ use tokio::process::Command;
 mod devices;
 
 #[cfg(test)]
+#[path = "batch_skip_tests.rs"]
+mod batch_skip_tests;
+#[cfg(test)]
 #[path = "encoder_output_tests.rs"]
 mod output_tests;
 #[cfg(test)]
@@ -3177,6 +3180,10 @@ pub async fn run_encode_loop(
                     wave_size as u32,
                 );
 
+                if batch_control.skip_requested(&queue[idx].id) {
+                    continue;
+                }
+
                 let original_path = queue[idx].full_path.clone();
                 let input_dir = staging_dir.join(idx.to_string());
                 owned_staging_dirs.push(input_dir.clone());
@@ -3187,7 +3194,10 @@ pub async fn run_encode_loop(
                     std::path::Path::new(&queue[idx].full_path),
                     &input_dir,
                     idx,
-                    sink,
+                    &crate::pipeline_progress::PipelineSink {
+                        inner: sink,
+                        control: batch_control,
+                    },
                 )
                 .await
                 {
@@ -3213,6 +3223,15 @@ pub async fn run_encode_loop(
                 break 'outer;
             }
             batch_control.clear_cancel_current();
+            batch_control.file_started(&queue[idx].id);
+            if batch_control.skip_requested(&queue[idx].id) {
+                file_counter += 1;
+                sink.batch_progress(file_counter, total);
+                queue[idx].status = QueueItemStatus::Skipped;
+                sink.queue_item_updated(idx, "Skipped");
+                skip_count += 1;
+                continue;
+            }
 
             // Disk-aware mode: check partition usage and wait if over the limit
             if let Some(dm) = disk_monitor {
@@ -3511,6 +3530,16 @@ pub async fn run_encode_loop(
         (batch_duration.as_secs() % 3600) / 60,
         batch_duration.as_secs() % 60
     );
+
+    // Files skipped ahead of their turn, when Cancel all ended the run first.
+    for (idx, item) in queue.iter_mut().enumerate() {
+        if item.status == QueueItemStatus::Pending && batch_control.skip_requested(&item.id) {
+            item.status = QueueItemStatus::Skipped;
+            sink.queue_item_updated(idx, "Skipped");
+            skip_count += 1;
+        }
+    }
+    skip_count += batch_control.skipped_outside_batch();
 
     let status_msg = if was_cancelled { "cancelled" } else { "done" };
     let summary = format!(

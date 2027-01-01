@@ -45,7 +45,16 @@
     list.setAttribute('role', 'listbox');
     [...select.options].forEach((option, i) => {
       const item = document.createElement('div');
-      item.textContent = option.textContent;
+      const label = document.createElement('span');
+      label.textContent = option.textContent;
+      item.appendChild(label);
+      // A greyed choice says why.
+      if (option.disabled && option.title) {
+        const why = document.createElement('small');
+        why.className = 'why';
+        why.textContent = option.title;
+        item.appendChild(why);
+      }
       item.setAttribute('role', 'option');
       item.setAttribute('aria-selected', String(i === select.selectedIndex));
       if (option.disabled) item.setAttribute('aria-disabled', 'true');

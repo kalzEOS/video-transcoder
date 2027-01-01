@@ -33,13 +33,14 @@ pub fn count(probe: &Value) -> usize {
 
 /// Replaces `to` with `from` in one step, also when they are on different disks
 /// (a job's workspace can be), so `to` is never left half written.
-fn move_over(from: &Path, to: &Path) -> std::io::Result<()> {
+async fn move_over(from: &Path, to: &Path, sink: &dyn EventSink) -> std::io::Result<()> {
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }
     let parent = to.parent().filter(|p| !p.as_os_str().is_empty());
     let near = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
-    std::fs::copy(from, near.path())?;
+    let stop = || sink.cancellation_requested();
+    crate::pausable_copy::copy(from, near.path(), sink, &stop).await?;
     near.persist(to)?;
     std::fs::remove_file(from)
 }
@@ -363,7 +364,9 @@ pub async fn carry(
     let mut args = attach_args(output, &had, &images, mkv);
     args.push(rebuilt.clone().into());
     ffmpeg(args, sink, paused).await?;
-    move_over(&rebuilt, output).map_err(|e| format!("could not replace the encode: {e}"))?;
+    move_over(&rebuilt, output, sink)
+        .await
+        .map_err(|e| format!("could not replace the encode: {e}"))?;
     let _ = std::fs::remove_file(&rebuilt);
     for (image, _) in &images {
         let _ = std::fs::remove_file(image);

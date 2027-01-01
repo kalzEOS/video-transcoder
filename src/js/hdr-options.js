@@ -20,15 +20,15 @@ function hdrModeAvailability(items, compatibilityMode) {
   const files = items.filter(item => item.videoCodec &&
     ['pending', 'probing'].includes((item.status || 'pending').toLowerCase()));
   const hdr10Reason = compatibilityMode
-    ? 'Compatibility mode outputs H.264/SDR.'
+    ? 'Not available in Compatibility mode.'
     : files.some(item => !item.isHdr || item.colorTransfer !== 'smpte2084' ||
         item.videoFormat?.bitDepth !== 10 || item.videoCodec === 'h264')
-      ? 'Every pending file must be 10-bit HDR10/PQ with a supported HDR encoder.' : '';
+      ? 'Needs 10-bit HDR10 videos only, not H.264.' : '';
   const hdr10plusReason = compatibilityMode
-    ? 'Compatibility mode outputs H.264/SDR.'
+    ? 'Not available in Compatibility mode.'
     : files.some(item => !item.isHdr || item.colorTransfer !== 'smpte2084' ||
         item.videoCodec !== 'hevc' || item.videoFormat?.bitDepth !== 10)
-      ? 'Every pending file must be 10-bit HDR10/PQ HEVC.' : '';
+      ? 'Needs 10-bit HDR10 videos in HEVC only.' : '';
   return { hdr10Reason, hdr10plusReason };
 }
 

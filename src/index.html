@@ -102,6 +102,7 @@
                 <label class="radio-label"><input type="radio" name="output-mode" value="replace" /> Replace source</label>
               </div>
             </div>
+          <span class="danger-note">Originals will be replaced!</span>
           <label for="txt-output-folder" class="sr-only">Save to folder</label>
           <input type="text" id="txt-output-folder" value="output" />
           <button class="btn" id="btn-browse-output">Browse</button>
@@ -114,14 +115,15 @@
               <span class="tooltip-icon">?</span>
               <span class="tooltip-text">Delete the original after a successful encode. You'll be asked to confirm before the batch starts.</span>
             </div>
+          <span class="danger-note">Originals will be deleted!</span>
           <div class="toolbar-gap"></div>
+          <span class="action-reason" id="action-reason" role="status"></span>
           <span id="btn-start-wrapper">
             <button class="btn btn-primary" id="btn-start" disabled>Start</button>
-            <span class="start-tooltip" id="start-tooltip"></span>
           </span>
           <button class="btn" id="btn-pause" disabled>Pause</button>
           <button class="btn" id="btn-cancel-current" disabled>Skip</button>
-          <button class="btn" id="btn-cancel-all" disabled>Cancel</button>
+          <button class="btn" id="btn-cancel-all" disabled>Cancel all</button>
         </div>
       </section>
 
@@ -269,6 +271,7 @@
       <div id="status-strip">
         <div id="status-strip-info">
           <span class="status-strip-label" id="job-status">Ready</span>
+          <span class="status-strip-label" id="job-paused">Paused</span>
           <span class="status-strip-file" id="job-file"></span>
           <span class="status-strip-progress" id="job-progress-text"></span>
         </div>
@@ -432,6 +435,7 @@
               <span class="tooltip-icon">?</span>
               <span class="tooltip-text">Overwrite output files that already exist instead of asking each time.</span>
             </div>
+            <span class="danger-note">Files are replaced without asking!</span>
 
             <div class="checkbox-row has-tooltip">
               <input type="checkbox" id="chk-auto-clear" />
@@ -480,7 +484,7 @@
         <div class="modal-buttons">
           <button class="btn btn-primary" id="ow-yes">Yes</button>
           <button class="btn" id="ow-no">No</button>
-          <button class="btn" id="ow-always">Always</button>
+          <button class="btn" id="ow-always">Yes to all</button>
         </div>
       </div>
     </div>
@@ -612,6 +616,7 @@
   <script src="js/keep-statuses.js"></script>
   <script src="js/pending-work.js"></script>
   <script src="js/system-theme.js"></script>
+  <script src="js/batch-buttons.js"></script>
   <script src="js/failure-reasons.js"></script>
   <script src="js/custom-command.js"></script>
   <script src="js/queue-columns.js"></script>

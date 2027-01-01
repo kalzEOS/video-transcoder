@@ -100,6 +100,11 @@ pub struct AudioStreamInfo {
 /// Batch control state, shared between the UI thread and the encoding task.
 #[derive(Debug, Default)]
 pub struct BatchState {
+    /// Files of the running batch, by id.
+    pub batch_ids: std::collections::HashSet<String>,
+    /// Files asked to be skipped during this batch.
+    pub skip_ids: std::collections::HashSet<String>,
+    pub current_id: Option<String>,
     pub running: bool,
     pub cancel_current: bool,
     pub cancel_all: bool,

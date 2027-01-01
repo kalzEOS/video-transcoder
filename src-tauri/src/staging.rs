@@ -58,7 +58,7 @@ impl StagingContext {
     /// use as ffmpeg's input. Returns `None` if staging fails (caller
     /// should fall back to in-place encoding).
     ///
-    /// Uses `tokio::fs::copy` so the Tokio runtime worker thread is not
+    /// Copies with async I/O so the Tokio runtime worker thread is not
     /// blocked during large file copies on slow storage.
     pub async fn stage_file(
         source_path: &Path,
@@ -109,7 +109,9 @@ impl StagingContext {
         ));
 
         let start = std::time::Instant::now();
-        match tokio::fs::copy(source_path, &staged_path).await {
+        // Skip does not stop a copy: it is not yet working on one file.
+        let stop = || sink.cancel_all_requested();
+        match crate::pausable_copy::copy(source_path, &staged_path, sink, &stop).await {
             Ok(_) => {
                 let elapsed = start.elapsed().as_secs();
                 sink.log(&format!("  Staged in {}s", elapsed));
@@ -119,9 +121,11 @@ impl StagingContext {
                 })
             }
             Err(e) => {
-                sink.log(&format!(
-                    "  WARNING: Staging failed: {e} - encoding in-place"
-                ));
+                if e.kind() != std::io::ErrorKind::Interrupted {
+                    sink.log(&format!(
+                        "  WARNING: Staging failed: {e} - encoding in-place"
+                    ));
+                }
                 // Clean up partial copy
                 let _ = tokio::fs::remove_file(&staged_path).await;
                 None

@@ -13,7 +13,7 @@ async function run(synced, state = {}) {
     listen(_, handler) { listener = handler; },
     queueData: [{ status: 'Done' }], started: [], skipPostAction: false,
     batchRunning: false, batchStarting: false, batchHadFailures: false,
-    appendLog() {}, intake: { settled: async read => read() }, batchNumber: 0, ...state,
+    appendLog() {}, intake: { settled: async read => read() }, batchNumber: 0, batchOnly: null, ...state,
     startCountdown(action) { context.started.push(action); },
     async fetchQueue() { context.queueData = synced; },
   });

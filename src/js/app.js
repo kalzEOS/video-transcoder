@@ -27,8 +27,17 @@
     let selectedRows = new Set();      // indices of selected rows
     let batchRunning = false;
     let batchStarting = false;
+let startAsking = false;           // a start is still waiting on its questions
+let batchPaused = false;
+let fileOver = false;              // the last file has ended, the next not begun
     let batchNumber = 0;               // tells a waiting handler that another batch began
     const intake = createPendingWork();
+    let pendingOnly = null;            // chosen files of the start being prepared
+    let batchOnly = null;              // chosen files of the last batch, null for all
+    let batchIds = new Set();          // the files that batch holds
+    const buttons = () => batchButtons(queueData, selectedRows,
+      batchRunning
+        ? { only: batchOnly !== null, ids: batchIds, between: batchPaused && fileOver } : null);
     // The list must not change while a batch runs or is being set up.
     const listLocked = () => batchRunning || batchStarting;
     let encoderDetectionDone = false;
@@ -89,7 +98,7 @@
     const progressBar     = $('#progress-bar');
     const batchProgressBar = $('#batch-progress-bar');
     const btnStart        = $('#btn-start');
-    const startTooltip    = $('#start-tooltip');
+    const actionReason    = $('#action-reason');
     const queueSummary    = $('#queue-summary');
     const btnCancelCur    = $('#btn-cancel-current');
     const btnCancelAll    = $('#btn-cancel-all');
@@ -319,8 +328,9 @@
     }
 
     function updateHdrModeNote() {
-      const candidates = queueData.filter(item => item.videoCodec && ['pending', 'probing'].includes((item.status || 'pending').toLowerCase()));
-      const availability = hdrModeAvailability(queueData, chkCompat.checked);
+      const files = filesToJudge(queueData, selectedRows, batchRunning || batchStarting ? batchIds : null);
+      const candidates = files.filter(item => item.videoCodec && ['pending', 'probing'].includes((item.status || 'pending').toLowerCase()));
+      const availability = hdrModeAvailability(files, chkCompat.checked);
       const plusOption = selHdrMode.querySelector('[value="hdr10plus"]');
       const hdrOption = selHdrMode.querySelector('[value="hdr10"]');
       plusOption.disabled = Boolean(availability.hdr10plusReason);
@@ -334,11 +344,12 @@
         hdr10plus: 'HDR10+: preserve dynamic metadata with extra processing.'
       };
       hdrModeNote.textContent = notes[selHdrMode.value] || notes.auto;
+      hdrModeNote.classList.toggle('blocked', Boolean(selHdrMode.selectedOptions[0]?.disabled));
       if (selHdrMode.value === 'hdr10plus' && candidates.some(item => !item.hasHdr10plus)) {
         hdrModeNote.textContent += ' A full scan checks for metadata missed by the preview. If none is found, HDR10 is preserved.';
       }
-      if (selHdrMode.value === 'hdr10' && hdrOption.disabled) hdrModeNote.textContent += ` ${availability.hdr10Reason}`;
-      if (selHdrMode.value === 'hdr10plus' && plusOption.disabled) hdrModeNote.textContent += ` ${availability.hdr10plusReason}`;
+      if (selHdrMode.value === 'hdr10' && hdrOption.disabled) hdrModeNote.textContent = availability.hdr10Reason;
+      if (selHdrMode.value === 'hdr10plus' && plusOption.disabled) hdrModeNote.textContent = availability.hdr10plusReason;
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -981,7 +992,21 @@
 
     const selectAllCheckbox = $('#select-all');
 
+    // Skipped files lose their tick, or Skip would go on acting on them.
+    function untick(ids) {
+      queueData.forEach((item, i) => {
+        if (!ids.includes(item.id) || !selectedRows.delete(i)) return;
+        const tr = queueBody.children[i];
+        if (!tr) return;
+        tr.classList.remove('selected');
+        const cb = tr.children[0]?.firstChild;
+        if (cb) cb.checked = false;
+      });
+      syncSelectAll();
+    }
+
     function syncSelectAll() {
+      updateBatchButtons();
       if (queueData.length === 0) {
         selectAllCheckbox.checked = false;
         selectAllCheckbox.indeterminate = false;
@@ -1017,6 +1042,7 @@
         }
       }
       selectAllCheckbox.indeterminate = false;
+      updateBatchButtons();
     });
 
     // ── Cached settings for target bitrate computation (#6) ──
@@ -2473,7 +2499,16 @@
     function setupBottomButtons() {
       btnStart.addEventListener('click', () => startBatch());
       btnCancelCur.addEventListener('click', async () => {
-        if (await stopConfirm.ask('skip')) invoke('cancel_current');
+        const { skipIds } = buttons();
+        if (!skipIds) {
+          if (await stopConfirm.ask('skip')) invoke('cancel_current');
+          return;
+        }
+        const current = skipIds.includes(queueData[currentEncodingIndex]?.id);
+        if (await stopConfirm.ask('skipSelected', { count: skipIds.length, current, ids: skipIds })) {
+          invoke('skip_files', { ids: skipIds });
+          untick(skipIds);
+        }
       });
       btnCancelAll.addEventListener('click', async () => {
         if (!await stopConfirm.ask('cancel')) return;
@@ -2515,31 +2550,52 @@
         if (counts.hasOwnProperty(s)) counts[s]++;
       }
 
+      updateHdrModeNote();
       const selectedOption = selHdrMode.selectedOptions[0];
       const hdrIssue = selectedOption?.disabled ? selectedOption.title : '';
-      btnStart.disabled = !encoderDetectionDone || batchRunning || batchStarting || !hasPending || Boolean(hdrIssue);
-      btnCancelCur.disabled = !batchRunning;
+      const labels = waitingLabels(queueData, batchRunning || batchStarting
+        ? { only: batchOnly !== null, ids: batchIds, cancelled: batchWasCancelled,
+          held: Boolean(hdrModeAvailability(queueData.filter(item => !batchIds.has(item.id)),
+            chkCompat.checked)[`${selHdrMode.value}Reason`]) } : null);
+      labels.forEach((label, i) => {
+        const text = label && queueBody.children[i]?.children[8]?.firstChild?.lastChild;
+        if (text && text.textContent !== label) text.textContent = label;
+      });
+      const queued = labels.filter(label => label === 'Queued').length;
+
+      const state = buttons();
+      btnStart.textContent = state.startLabel;
+      btnStart.disabled = !encoderDetectionDone || batchRunning || batchStarting || !state.startCount || state.reading || Boolean(hdrIssue);
+      btnCancelCur.textContent = batchRunning ? state.skipLabel : 'Skip';
+      btnCancelCur.disabled = !batchRunning || !state.canSkip;
       btnCancelAll.disabled = !batchRunning;
       btnPause.disabled = !batchRunning;
+      // The bottom bar says so while paused. Between files its text is about a
+      // file that is already over, so that is hidden too.
+      const strip = $('#status-strip');
+      strip.classList.toggle('is-paused', batchRunning && batchPaused);
+      strip.classList.toggle('is-between', batchRunning && batchPaused && fileOver);
 
-      // Start button tooltip - explain why it's disabled
-      if (btnStart.disabled) {
-        if (!encoderDetectionDone) {
-          startTooltip.textContent = 'Waiting for encoder detection…';
-        } else if (batchRunning) {
-          startTooltip.textContent = 'Batch already running';
-        } else if (batchStarting) {
-          startTooltip.textContent = 'Starting batch…';
-        } else if (!hasPending) {
-          startTooltip.textContent = 'No pending items in the queue';
-        } else if (hdrIssue) {
-          startTooltip.textContent = hdrIssue;
-        } else {
-          startTooltip.textContent = '';
-        }
-      } else {
-        startTooltip.textContent = '';
+      // Why Start or Skip is greyed out. Only what the user can fix is marked.
+      let reason = '', blocked = false;
+      if (batchRunning) {
+        if (state.skipIds?.length === 0) reason = 'None of the ticked files can be skipped.';
+        else if (!state.canSkip) reason = 'Paused between files. Resume to carry on.';
+      } else if (batchStarting) {
+        reason = 'Starting batch…';
+      } else if (!encoderDetectionDone) {
+        reason = 'Waiting for encoder detection…';
+      } else if (state.reading) {
+        reason = 'Still reading the ticked files…';
+      } else if (!state.startCount && selectedRows.size) {
+        [reason, blocked] = ['No ticked file is ready. Re-queue them, or untick all.', true];
+      } else if (!state.startCount) {
+        if (queueData.length && !hasPending) reason = 'No files are ready to start.';
+      } else if (hdrIssue) {
+        [reason, blocked] = [`${selectedOption.textContent.trim()}: ${hdrIssue}`, true];
       }
+      actionReason.textContent = reason;
+      actionReason.classList.toggle('blocked', blocked);
 
       // Queue summary (same pass data)
       const total = queueData.length;
@@ -2548,7 +2604,8 @@
         return;
       }
       const parts = [];
-      if (counts.pending > 0)   parts.push(`${counts.pending} pending`);
+      if (counts.pending > queued) parts.push(`${counts.pending - queued} ready`);
+      if (queued > 0)           parts.push(`${queued} queued`);
       if (counts.encoding > 0)  parts.push(`${counts.encoding} encoding`);
       if (counts.probing > 0)   parts.push(`${counts.probing} probing`);
       if (counts.done > 0)      parts.push(`${counts.done} done`);
@@ -2560,6 +2617,21 @@
 
     // ── Start batch (§10.1) ──
     async function startBatch(autoContinue = false, skipPreflight = false) {
+      // One at a time: a second start would replace the first one's chosen files.
+      if (startAsking) return;
+      startAsking = true;
+      let waiting = false;
+      try {
+        waiting = await askThenStart(autoContinue, skipPreflight);
+      } finally {
+        startAsking = waiting;
+      }
+    }
+
+    // True if it leaves a question open, whose buttons finish the job.
+    async function askThenStart(autoContinue, skipPreflight) {
+      // Read the ticks now: the questions that follow leave time to change them.
+      pendingOnly = autoContinue ? null : buttons().startOnly;
       const allowed = await destructiveGate({
         deleteSource: chkDeleteSource.checked,
         replaceSource: getOutputMode() === 'replace',
@@ -2570,7 +2642,7 @@
       // Pre-flight DV/HDR10+ check
       if (!skipPreflight) {
         try {
-          const warnings = await invoke('preflight_check');
+          const warnings = await invoke('preflight_check', { only: pendingOnly });
           if (warnings && warnings.length > 0) {
             const action = await showPreflightModal(warnings);
             if (action === 'cancel') return;
@@ -2587,6 +2659,7 @@
         'msmpeg4v3', 'msmpeg4v2', 'wmv3', 'wmv2', 'wmv1', 'flv1', 'rv40', 'rv30'];
       const unknownFiles = queueData.filter(item => {
         if ((item.status || '').toLowerCase() !== 'pending') return false;
+        if (pendingOnly && !pendingOnly.includes(item.id)) return false;
         const codec = (item.videoCodec || '').toLowerCase();
         return !codec || !knownCodecs.includes(codec);
       });
@@ -2602,7 +2675,7 @@
         const ucModal = $('#modal-unknown-codec');
         ucModal.classList.add('visible');
         trapFocusInModal(ucModal);
-        return;
+        return true;
       }
 
       doStartBatch();
@@ -2610,9 +2683,13 @@
 
     async function doStartBatch() {
       batchStarting = true;
+      batchOnly = pendingOnly;
+      batchIds = new Set(batchOnly ?? queueData
+        .filter(item => (item.status || '').toLowerCase() === 'pending').map(item => item.id));
       updateBatchButtons();
       try {
         await invoke('start_batch', {
+          only: batchOnly,
           settings: {
             outputFolder: txtOutputFolder.value,
             outputMode: getOutputMode(),
@@ -2660,6 +2737,8 @@
       try {
         const paused = await invoke('toggle_pause');
         btnPause.textContent = paused ? 'Resume' : 'Pause';
+        batchPaused = paused;
+        updateBatchButtons();
       } catch (e) {
         console.error('Toggle pause error:', e);
       }
@@ -2744,11 +2823,13 @@
       $('#uc-continue').addEventListener('click', () => {
         releaseFocusTrap($('#modal-unknown-codec'));
         $('#modal-unknown-codec').classList.remove('visible');
+        startAsking = false;
         doStartBatch();
       });
       $('#uc-cancel').addEventListener('click', () => {
         releaseFocusTrap($('#modal-unknown-codec'));
         $('#modal-unknown-codec').classList.remove('visible');
+        startAsking = false;
       });
 
       // Fallback prompt (§10.6)
@@ -3176,19 +3257,13 @@
         if (statusLower === 'skipped' && jobStatus.textContent === 'Cancelled') {
           jobStatus.textContent = jobProgressText.textContent = 'Skipped';
         }
-        // The file was skipped while its question was still on screen.
-        if (statusLower === 'cancelled' || statusLower === 'skipped') {
-          for (const modal of [$('#modal-fallback'), $('#modal-overwrite')]) {
-            if (!modal.classList.contains('visible')) continue;
-            releaseFocusTrap(modal);
-            modal.classList.remove('visible');
-          }
-        }
         // Track the currently-encoding row for file-progress
         if (statusLower === 'encoding') {
           currentEncodingIndex = index;
+          stopConfirm.encoding(queueData[index]?.id);
         } else if (currentEncodingIndex === index) {
           currentEncodingIndex = -1;
+          fileOver = true;
           stopConfirm.fileChanged();
         }
         // Patch the single row if it exists; fall back to full render if row count mismatches
@@ -3246,6 +3321,7 @@
         batchHadFailures = false;
         batchRunning = true;
         batchStarting = false;
+        batchPaused = fileOver = false;
         batchNumber++;
         batchWasCancelled = false;
         skipPostAction = false;
@@ -3263,6 +3339,8 @@
       listen('batch-progress', (event) => {
         stopConfirm.fileChanged();
         failureLog.nextFile();
+        batchPaused = fileOver = false;
+        updateBatchButtons();
         const { current, total } = event.payload;
         batchCurrentFile = current;
         batchTotalFiles = total;
@@ -3369,14 +3447,24 @@
         // Auto-continue: if new files were added during the batch, start another.
         // Check batchWasCancelled BEFORE clearing it so a user cancel actually
         // prevents auto-continue.
-        if (!batchRunning && !batchStarting && !batchWasCancelled && !batchHadFailures) {
+        if (!batchRunning && !batchStarting && !batchWasCancelled && !batchHadFailures && !batchOnly) {
           const pending = queueData.filter(i => (i.status || '').toLowerCase() === 'pending');
           // A file added since then waits for Start, which asks before deleting.
-          if (pending.length && pending.every(i => added.has(i.id))) {
+          // Nor with an HDR choice they cannot take: the reason then shows by Start.
+          if (pending.length && pending.every(i => added.has(i.id)) && !selHdrMode.selectedOptions[0]?.disabled) {
             startBatch(true, true);
           }
         }
         batchWasCancelled = false;
+      });
+
+      // The file was skipped while its question was still on screen.
+      listen('prompt-closed', () => {
+        for (const modal of [$('#modal-fallback'), $('#modal-overwrite')]) {
+          if (!modal.classList.contains('visible')) continue;
+          releaseFocusTrap(modal);
+          modal.classList.remove('visible');
+        }
       });
 
       // Overwrite prompt from backend
@@ -3432,7 +3520,8 @@
         const finished = batchNumber;
         await intake.settled(fetchQueue);
         if (finished !== batchNumber) return;
-        const waiting = queueData.some(i => (i.status || '').toLowerCase() === 'pending');
+        // Files left out of a chosen batch are not waiting for anything.
+        const waiting = !batchOnly && queueData.some(i => (i.status || '').toLowerCase() === 'pending');
         if (skipPostAction || batchRunning || batchStarting) return;
         if (waiting && !batchHadFailures) return;
         startCountdown(action, countdown);

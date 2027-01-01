@@ -31,11 +31,36 @@ impl GuiBatchControl {
     }
 }
 
+/// Skip was asked for the file being worked on.
+fn skipping_current(b: &crate::BatchState) -> bool {
+    b.cancel_current
+        || b.current_id
+            .as_ref()
+            .is_some_and(|id| b.skip_ids.contains(id))
+}
+
 impl BatchControl for GuiBatchControl {
     fn should_cancel_current(&self) -> bool {
         self.block_on(async {
             let b = self.state.batch.lock().await;
-            b.cancel_current
+            skipping_current(&b)
+        })
+    }
+
+    fn file_started(&self, id: &str) {
+        self.block_on(async {
+            self.state.batch.lock().await.current_id = Some(id.to_string());
+        });
+    }
+
+    fn skip_requested(&self, id: &str) -> bool {
+        self.block_on(async { self.state.batch.lock().await.skip_ids.contains(id) })
+    }
+
+    fn skipped_outside_batch(&self) -> u32 {
+        self.block_on(async {
+            let b = self.state.batch.lock().await;
+            b.skip_ids.difference(&b.batch_ids).count() as u32
         })
     }
 
@@ -57,6 +82,8 @@ impl BatchControl for GuiBatchControl {
         self.block_on(async {
             let mut b = self.state.batch.lock().await;
             b.cancel_current = false;
+            // Or a skipped file would still count as being skipped.
+            b.current_id = None;
         });
     }
 
@@ -85,10 +112,12 @@ impl BatchControl for GuiBatchControl {
                         return response;
                     }
                     if b.cancel_all {
+                        let _ = self.app.emit("prompt-closed", ());
                         return "cancel".to_string();
                     }
                     // Skip was confirmed as the question was being sent.
-                    if b.cancel_current {
+                    if skipping_current(&b) {
+                        let _ = self.app.emit("prompt-closed", ());
                         return "no".to_string();
                     }
                 }
@@ -122,7 +151,8 @@ impl BatchControl for GuiBatchControl {
                         return response;
                     }
                     // Skip was confirmed as the question was being sent.
-                    if b.cancel_all || b.cancel_current {
+                    if b.cancel_all || skipping_current(&b) {
+                        let _ = self.app.emit("prompt-closed", ());
                         return "no".to_string();
                     }
                 }

@@ -18,6 +18,7 @@ pub mod metadata_order;
 pub mod mkv_tags;
 mod output_integrity;
 pub mod output_transaction;
+pub mod pausable_copy;
 pub mod pipeline_progress;
 pub mod probe;
 mod process_control;
@@ -563,9 +564,20 @@ mod gui_commands {
     #[tauri::command]
     pub async fn preflight_check(
         state: tauri::State<'_, Arc<AppState>>,
+        only: Option<Vec<String>>,
     ) -> Result<Vec<encoder::PreflightWarning>, String> {
         let q = state.queue.read().await;
-        Ok(encoder::preflight_scan(&q))
+        Ok(match only {
+            None => encoder::preflight_scan(&q),
+            Some(ids) => {
+                let chosen: Vec<_> = q
+                    .iter()
+                    .filter(|item| ids.contains(&item.id))
+                    .cloned()
+                    .collect();
+                encoder::preflight_scan(&chosen)
+            }
+        })
     }
 
     #[tauri::command]
@@ -573,6 +585,7 @@ mod gui_commands {
         app: tauri::AppHandle,
         state: tauri::State<'_, Arc<AppState>>,
         settings: encoder::BatchRequest,
+        only: Option<Vec<String>>,
     ) -> Result<(), String> {
         let state_arc = state.inner().clone();
         let sink = Arc::new(tauri_sink::TauriSink::new(app.clone()));
@@ -629,6 +642,9 @@ mod gui_commands {
             keeps::KEEP_SOURCES.store(false, std::sync::atomic::Ordering::Relaxed);
             b.overwrite_response = None;
             b.fallback_response = None;
+            b.batch_ids.clear();
+            b.skip_ids.clear();
+            b.current_id = None;
         }
 
         // Clone only the pending items for the encoding loop.
@@ -641,7 +657,9 @@ mod gui_commands {
             let mut items = Vec::new();
             let mut map = Vec::new();
             for (i, item) in q.iter().enumerate() {
-                if item.status == queue::QueueItemStatus::Pending {
+                if item.status == queue::QueueItemStatus::Pending
+                    && only.as_ref().is_none_or(|ids| ids.contains(&item.id))
+                {
                     items.push(item.clone());
                     map.push(i); // map[local_idx] == original_queue_idx
                 }
@@ -652,8 +670,11 @@ mod gui_commands {
         if pending_items.is_empty() {
             let mut b = state_arc.batch.lock().await;
             b.running = false;
-            return Err("No pending files in the queue.".into());
+            return Err("No files are ready to convert.".into());
         }
+
+        state_arc.batch.lock().await.batch_ids =
+            pending_items.iter().map(|item| item.id.clone()).collect();
 
         // Create batch control wrapping the GUI's shared state
         let batch_ctrl = Arc::new(tauri_batch_control::GuiBatchControl::new(
@@ -762,6 +783,39 @@ mod gui_commands {
     pub async fn cancel_current(state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
         let mut b = state.batch.lock().await;
         b.cancel_current = true;
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn skip_files(
+        app: tauri::AppHandle,
+        state: tauri::State<'_, Arc<AppState>>,
+        ids: Vec<String>,
+    ) -> Result<(), String> {
+        let sink = tauri_sink::TauriSink::new(app);
+        let mut b = state.batch.lock().await;
+        if !b.running {
+            return Ok(());
+        }
+        let mut q = state.queue.write().await;
+        for id in ids {
+            let Some(index) = q.iter().position(|item| item.id == id) else {
+                continue;
+            };
+            // The file being worked on is stopped and reported by the loop.
+            if b.current_id.as_ref() != Some(&id) {
+                // Added during the batch: the loop will not reach it, and counts
+                // it in the summary through `skipped_outside_batch`.
+                if !b.batch_ids.contains(&id) {
+                    if q[index].status != QueueItemStatus::Pending {
+                        continue;
+                    }
+                    q[index].status = QueueItemStatus::Skipped;
+                }
+                sink.queue_item_status(&id, index, "Skipped");
+            }
+            b.skip_ids.insert(id);
+        }
         Ok(())
     }
 
@@ -964,6 +1018,7 @@ pub fn run() {
             preflight_check,
             start_batch,
             cancel_current,
+            skip_files,
             cancel_all,
             toggle_pause,
             is_batch_running,
