@@ -2,7 +2,7 @@
 
 // First match wins: the cause comes before what it happened during.
 // [pattern, message, tip]
-const MKV_TIP = 'If you were converting to MP4, choose MKV, which keeps more.';
+const KEEP_TIP = 'To convert it anyway, turn off "Delete source" and "Replace source". The original then stays.';
 const FAILURES = [
   [/Problem in the source file/i, 'The original file seems to be damaged, so it was kept.'],
   [/Could not inspect/i, 'The app could not read a file in order to check it.'],
@@ -26,11 +26,11 @@ const FAILURES = [
   [/Unsupported source pixel layout/i, 'This video uses a color format the app cannot convert safely.'],
   [/source bit depth/i, 'The app cannot tell how much color detail this video has, so it did not risk reducing it.'],
   [/missing the "(.+)" tag/i, m => `The new file would have lost some information stored in the original (the "${m[1]}" tag).`,
-    MKV_TIP],
-  [/new file is missing (the cover art|the details written on the cover art|the title of .+?)(?:\.|$)/i, m => `The new file would have lost ${m[1]}.`, MKV_TIP],
+    KEEP_TIP],
+  [/new file is missing (the cover art|the details written on the cover art|the title of .+?)(?:\.|$)/i, m => `The new file would have lost ${m[1]}.`, KEEP_TIP],
   [/new file is missing (.+?)(?:\.|$)/i, m => `The new file would have lost ${m[1]}.`],
   [/MP4 cannot|to MP4 timed text/i, 'MP4 cannot hold everything in this file, such as some subtitles or fonts.',
-    'Choose MKV.'],
+    'If Compatibility mode is on, turn it off.'],
   [/Dolby Vision/i, 'This is a Dolby Vision video that cannot be converted without ruining its colors.'],
   [/MP4Box|packaging tool/i, 'A helper tool needed to keep HDR10+ is missing or not working.',
     'Choose HDR10 as the HDR mode to convert without it.'],
