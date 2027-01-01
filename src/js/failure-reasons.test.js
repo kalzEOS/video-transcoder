@@ -5,7 +5,7 @@ const { explainFailure, createFailureLog } = require('./failure-reasons.js');
 test('common refusals are put in plain words with a way forward', () => {
   const tag = explainFailure('  ERROR: The new file is missing the "purl" tag. Your original file was not changed.');
   assert.match(tag.message, /"purl" tag/);
-  assert.match(tag.tip, /MKV/);
+  assert.match(tag.tip, /Delete source/);
   const cover = explainFailure('  ERROR: The new file is missing the cover art. Your original file was not changed.');
   assert.strictEqual(cover.message, 'The new file would have lost the cover art.');
   assert.match(explainFailure('  ERROR: Unsupported source pixel layout (bgra); blocked').message, /color format/);

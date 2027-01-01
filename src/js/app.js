@@ -1720,7 +1720,9 @@ let fileOver = false;              // the last file has ended, the next not begu
           appendLog('Delete source ticked during a batch: it applies from the next batch.');
         } else {
           invoke('keep_sources');
-          appendLog('Delete source unticked: no more originals will be deleted in this batch.');
+          appendLog(getOutputMode() === 'replace'
+            ? 'Delete source unticked. "Replace source" still replaces each original; Cancel all stops the batch.'
+            : 'Delete source unticked: no more originals will be deleted in this batch.');
         }
       });
 
@@ -3521,9 +3523,13 @@ let fileOver = false;              // the last file has ended, the next not begu
         await intake.settled(fetchQueue);
         if (finished !== batchNumber) return;
         // Files left out of a chosen batch are not waiting for anything.
-        const waiting = !batchOnly && queueData.some(i => (i.status || '').toLowerCase() === 'pending');
+        const pending = !batchOnly && queueData.some(i => (i.status || '').toLowerCase() === 'pending');
+        // Nor are files that cannot take the HDR mode: no batch will start them.
+        const held = pending && Boolean(hdrModeAvailability(queueData, chkCompat.checked)[`${selHdrMode.value}Reason`]);
+        const waiting = pending && !held;
         if (skipPostAction || batchRunning || batchStarting) return;
         if (waiting && !batchHadFailures) return;
+        if (held) appendLog('[post-batch] Some files were not converted: they cannot use the chosen HDR mode.');
         startCountdown(action, countdown);
       });
     }

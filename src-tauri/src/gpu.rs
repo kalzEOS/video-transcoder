@@ -40,7 +40,7 @@ pub fn cards() -> Vec<Card> {
 
 /// Move VAAPI and Quick Sync encoders onto the chosen card. An encoder that
 /// card cannot run stays where automatic detection put it.
-pub async fn apply(encoders: &mut [EncoderInfo], wanted: &str, sink: &dyn EventSink) {
+pub async fn apply(encoders: &mut Vec<EncoderInfo>, wanted: &str, sink: &dyn EventSink) {
     if wanted.is_empty() {
         return;
     }
@@ -49,6 +49,7 @@ pub async fn apply(encoders: &mut [EncoderInfo], wanted: &str, sink: &dyn EventS
         sink.log("WARNING: The chosen graphics card was not found; choosing automatically");
         return;
     };
+    let mut unusable = Vec::new();
     for found in encoders.iter_mut() {
         if !encoder::is_vaapi_encoder(&found.name) && !encoder::is_qsv_encoder(&found.name) {
             continue;
@@ -58,13 +59,28 @@ pub async fn apply(encoders: &mut [EncoderInfo], wanted: &str, sink: &dyn EventS
         }
         match encoder::test_encode(&found.name, Some(&card.node), false).await {
             Ok(()) => found.render_device = Some(card.node.clone()),
-            Err(_) => sink.log(&format!(
-                "{} does not work on {}; it keeps the automatic choice",
-                found.name, card.name
-            )),
+            Err(_) => {
+                unusable.push(found.name.clone());
+                sink.log(&format!("{} does not work on {}", found.name, card.name));
+            }
         }
     }
+    if card.name.starts_with("NVIDIA") {
+        leave_to_nvenc(encoders, &unusable);
+    }
     sink.log(&format!("Graphics card: {}", card.name));
+}
+
+/// VAAPI and Quick Sync rank ahead of NVENC, so one that cannot run on a chosen
+/// NVIDIA card has to go, or the other card would go on encoding.
+fn leave_to_nvenc(encoders: &mut Vec<EncoderInfo>, unusable: &[String]) {
+    let family = |name: &str| name.split('_').next().unwrap_or_default().to_string();
+    let nvenc: Vec<String> = encoders
+        .iter()
+        .filter(|e| e.name.ends_with("_nvenc"))
+        .map(|e| family(&e.name))
+        .collect();
+    encoders.retain(|e| !(unusable.contains(&e.name) && nvenc.contains(&family(&e.name))));
 }
 
 /// The cards behind `nodes` (render node paths, preferred first).
@@ -166,6 +182,23 @@ fn pci_name(pci_ids: &str, vendor: u16, device: u16) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_encoder_the_nvidia_card_cannot_run_gives_way_to_nvenc() {
+        let encoder = |name: &str| EncoderInfo {
+            name: name.into(),
+            codec_family: String::new(),
+            is_hardware: true,
+            render_device: None,
+        };
+        let mut encoders = ["hevc_vaapi", "hevc_nvenc", "h264_vaapi"]
+            .map(encoder)
+            .to_vec();
+        leave_to_nvenc(&mut encoders, &["hevc_vaapi".into(), "h264_vaapi".into()]);
+        let names: Vec<_> = encoders.iter().map(|e| e.name.as_str()).collect();
+        // With no NVENC for H.264, the other card's encoder is still better than none.
+        assert_eq!(names, ["hevc_nvenc", "h264_vaapi"]);
+    }
 
     #[test]
     fn cards_are_named_and_identical_models_told_apart() {
