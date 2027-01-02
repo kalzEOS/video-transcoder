@@ -99,6 +99,16 @@
   </content_rating>
 
   <releases>
+    <release version="3.0.3" date="2027-01-02">
+      <description>
+        <p>AppImage managers and app stores show the right version number.</p>
+      </description>
+    </release>
+    <release version="3.0.2" date="2027-01-02">
+      <description>
+        <p>The app uses your own mouse cursor on Linux, and the update button in Settings no longer runs into the version number.</p>
+      </description>
+    </release>
     <release version="2.6.0" date="2026-04-13">
       <description>
         <p>Fix VAAPI/QSV GPU encoder detection on Linux: hardware device initialisation flags were missing from test-encode and production ffmpeg invocations, causing all hardware encoding to fail silently.</p>
