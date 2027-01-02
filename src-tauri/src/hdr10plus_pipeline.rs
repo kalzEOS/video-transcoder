@@ -429,6 +429,7 @@ fn mp4box_path() -> Result<std::path::PathBuf, String> {
 fn mp4box_command() -> Result<tokio::process::Command, String> {
     let mut command = tokio::process::Command::new(mp4box_path()?);
     crate::ffmpeg::hide_window(&mut command);
+    crate::host_env::restore(command.as_std_mut());
     Ok(command)
 }
 

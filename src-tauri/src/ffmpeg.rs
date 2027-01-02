@@ -204,6 +204,7 @@ fn resolve_ffprobe_os() -> OsString {
 pub fn ffmpeg_command() -> Command {
     let mut cmd = Command::new(resolve_ffmpeg_os());
     hide_window(&mut cmd);
+    crate::host_env::restore(cmd.as_std_mut());
     cmd
 }
 
@@ -211,6 +212,7 @@ pub fn ffmpeg_command() -> Command {
 pub fn ffprobe_command() -> Command {
     let mut cmd = Command::new(resolve_ffprobe_os());
     hide_window(&mut cmd);
+    crate::host_env::restore(cmd.as_std_mut());
     cmd
 }
 

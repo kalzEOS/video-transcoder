@@ -3512,8 +3512,7 @@ let fileOver = false;              // the last file has ended, the next not begu
             await invoke('plugin:notification|request_permission');
           }
           await invoke('plugin:notification|notify', {
-            title: 'Video Transcoder',
-            body: event.payload,
+            options: { title: 'Video Transcoder', body: event.payload },
           });
         } catch (e) {
           console.warn('Notification error:', e);
