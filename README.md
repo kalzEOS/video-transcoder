@@ -1,6 +1,6 @@
 # Video Transcoder
 
-**Video Transcoder** is a fork of [Honey, I Shrunk The Vids](https://github.com/obelisk-complex/video-transcoder-universal), developed by obelisk-complex and contributors. It builds on the original batch encoder with ongoing Linux/AMD GPU detection, HDR handling, and size-reporting improvements. 
+**Video Transcoder** is a fork of [Honey, I Shrunk The Vids](https://github.com/obelisk-complex/histv-universal), developed by obelisk-complex and contributors. It builds on the original batch encoder with ongoing Linux/AMD GPU detection, HDR handling, and size-reporting improvements. 
 
 **This fork intentionally leaves out Dolby Vision support: re-encoding removes Dolby Vision data. If you need it, the original project (https://github.com/obelisk-complex/histv-universal) is a better choice.**
 
@@ -66,7 +66,6 @@ Available as a desktop app and a headless CLI for servers (see [CLI-README.md](C
 - **Log console** - colour-coded log with filters, optional file export.
 - **Notifications** - system notification when the batch finishes.
 - **Auto-clear** - optionally clears finished items from the queue.
-- **Flatpak support** - available as a Flatpak bundle for Linux with host filesystem access so ffmpeg subprocesses can reach your files directly.
 - **Themes** - six built-in themes (dark, light, and four community-inspired palettes). Create your own with just 6 colour values - the app derives everything else automatically. See [THEMES.md](THEMES.md).
 - **ffmpeg downloader** - offers to download ffmpeg for you if it's not installed.
 - **Remembers settings** - settings are saved to the platform's application data directory and restored on the next launch.
@@ -80,35 +79,16 @@ Available as a desktop app and a headless CLI for servers (see [CLI-README.md](C
 
 Grab the latest build from the GitHub **[Releases page](https://github.com/kalzEOS/video-transcoder/releases)**.
 
-Each platform has a standard build (you provide ffmpeg) and a **-full** build (ffmpeg included). The full builds are larger but work out of the box with no extra setup.
+Each download includes FFmpeg, so there is nothing else to install.
 
-**Standard builds** - ffmpeg not included:
+| Platform | Download |
+|----------|----------|
+| **Windows** | `Video-Transcoder-<version>-windows-x86_64.zip` |
+| **Linux** | `Video-Transcoder-<version>-linux-x86_64.AppImage` |
 
-| Platform | GUI | CLI |
-|----------|-----|-----|
-| **Windows** | `video-transcoder-windows.exe` | `video-transcoder-cli-windows.exe` |
-| **Linux** | `.AppImage` | `video-transcoder-cli-linux` |
-| **macOS (Apple Silicon)** | `.dmg` (arm64) | `video-transcoder-cli-macos-arm64` |
-| **macOS (Intel)** | `.dmg` (x64) | `video-transcoder-cli-macos-x64` |
+On Linux, mark the AppImage executable (`chmod +x`). On Windows, extract the zip to a folder.
 
-**Full builds** - ffmpeg included, no extra dependencies:
-
-| Platform | GUI | CLI |
-|----------|-----|-----|
-| **Windows** | `video-transcoder-windows-full.zip` | `video-transcoder-cli-windows-full.zip` |
-| **Linux** | `video-transcoder-linux-full.AppImage` | `video-transcoder-cli-linux-full.tar.gz` |
-| **macOS (Apple Silicon)** | `video-transcoder-macos-arm64-full.dmg` | `video-transcoder-cli-macos-arm64-full.tar.gz` |
-| **macOS (Intel)** | `video-transcoder-macos-x64-full.dmg` | `video-transcoder-cli-macos-x64-full.tar.gz` |
-
-**Flatpak** - sandboxed Linux build with ffmpeg included:
-
-| Platform | GUI |
-|----------|-----|
-| **Linux** | `video-transcoder-linux.flatpak` |
-
-The Flatpak bundles ffmpeg and has host filesystem access for encoding. The CLI is not included in the Flatpak.
-
-Most downloadable builds are intended to be portable; packaging requirements vary by platform. On Linux, mark the AppImage executable (`chmod +x`). On macOS, open the DMG and drag to Applications. On Windows, extract the zip to a folder.
+There is no macOS download. To use your own FFmpeg or the command-line tool, build from source.
 
 <details>
 <summary><strong>Linux display troubleshooting</strong></summary>
@@ -127,11 +107,9 @@ If your system handles Wayland rendering correctly and you want GPU compositing 
 WEBKIT_DISABLE_COMPOSITING_MODE=0 WEBKIT_DISABLE_DMABUF_RENDERER=0 ./video-transcoder
 ```
 
-The Flatpak respects these overrides via `flatpak run --env=VARIABLE=VALUE com.kalzi.videotranscoder` or by setting them in your shell before `flatpak run`.
-
 </details>
 
-If you use a standard build, ffmpeg is required. The GUI offers to download it on first launch. The CLI expects it on your PATH (`apt install ffmpeg`, `brew install ffmpeg`, `choco install ffmpeg`, etc.).
+The downloads include FFmpeg. A build of your own needs it installed. The GUI offers to download it on first launch. The CLI expects it on your PATH (`apt install ffmpeg`, `brew install ffmpeg`, `choco install ffmpeg`, etc.).
 
 | OS | Architecture | GPU encoders |
 |----|-------------|-------------|
@@ -154,7 +132,6 @@ cargo tauri build
 # CLI (no GUI/Tauri/WebKit dependencies)
 cargo build --manifest-path src-tauri/Cargo.toml --release --bin video-transcoder-cli --no-default-features --features cli
 ```
-
 
 **Note:** Until [PR #10](https://github.com/kalzEOS/video-transcoder/pull/10) is merged, the actual CLI executable and Cargo target on `main` are still `histv-cli`. Use the name corresponding to the branch you are building.
 
@@ -274,7 +251,12 @@ People with a pile of video files at different sizes and formats who want to shr
 
 ### Fork and upstream credits
 
-Video Transcoder is based on [Honey, I Shrunk The Vids](https://github.com/obelisk-complex/histv-universal) by obelisk-complex and contributors. The original project supplies the foundation for the desktop UI, queue engine, CLI and cross-platform encoding workflows. This fork is evolving the Linux/AMD experience and HDR and size-reporting behavior. Upstream credits, commit history and license obligations are retained.
+Video Transcoder is based on [Honey, I Shrunk The Vids](https://github.com/obelisk-complex/histv-universal) by Obelisk ([@obelisk-complex](https://github.com/obelisk-complex)) and contributors. The original project supplies the foundation for the desktop UI, queue engine, CLI and cross-platform encoding workflows. This fork is evolving the Linux/AMD experience and HDR and size-reporting behavior. Upstream credits, commit history and license obligations are retained.
+
+Taken from their later work, with thanks:
+
+- **Adapted from their code:** the graphics card list and names behind the card picker ([commit](https://github.com/obelisk-complex/histv-universal/commit/cd959fe)).
+- **Their ideas, written again here:** the 4x VBR peak ([commit](https://github.com/obelisk-complex/histv-universal/commit/eb4d98e)), start-up messages reaching the log ([commit](https://github.com/obelisk-complex/histv-universal/commit/50067a8)), file names with a colon ([commit](https://github.com/obelisk-complex/histv-universal/commit/75a8cc9)), and keeping cover art and attached files ([MP4 covers](https://github.com/obelisk-complex/histv-universal/commit/585bf55), [MKV covers](https://github.com/obelisk-complex/histv-universal/commit/473fe76), [attached files](https://github.com/obelisk-complex/histv-universal/commit/a3c0b34), [covers with custom tags](https://github.com/obelisk-complex/histv-universal/commit/4355abf)).
 
 ### Licence
 
@@ -282,7 +264,7 @@ Video Transcoder is based on [Honey, I Shrunk The Vids](https://github.com/obeli
 
 ### Third-party software
 
-Depending on the release, **-full** builds may bundle [FFmpeg](https://ffmpeg.org) and [MP4Box](https://gpac.io) (GPAC). FFmpeg is licensed under the [GNU General Public Licence v2+](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html). The bundled FFmpeg binaries are unmodified static GPL builds from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) (Windows/Linux) and [evermeet.cx](https://evermeet.cx/ffmpeg/) (macOS). MP4Box is licensed under the [GNU Lesser General Public Licence v2.1+](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). The corresponding source code is available from those repositories. For source and license compliance information, see the linked upstream projects and the license files in this repository.
+The downloads bundle [FFmpeg](https://ffmpeg.org) and [MP4Box](https://gpac.io) (GPAC). FFmpeg is licensed under the [GNU General Public Licence v2+](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html). The bundled FFmpeg binaries are unmodified static GPL builds from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) (Windows/Linux) and [evermeet.cx](https://evermeet.cx/ffmpeg/) (macOS). MP4Box is licensed under the [GNU Lesser General Public Licence v2.1+](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). The corresponding source code is available from those repositories. For source and license compliance information, see the linked upstream projects and the license files in this repository.
 
 The optional HDR10+ workflow may require GPAC/MP4Box. The exact bundled tools depend on the build; check your release before relying on them.
 

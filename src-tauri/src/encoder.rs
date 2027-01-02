@@ -2996,7 +2996,17 @@ pub async fn run_encode_loop(
     let mut fail_count: u32 = 0;
     let mut skip_count: u32 = 0;
     let save_log = settings.save_log;
-    let output_dir = std::path::Path::new(&settings.output_folder);
+    let log_dir = crate::log_folder::for_batch(
+        &settings.output_mode,
+        &settings.output_folder,
+        pending_indices
+            .first()
+            .map(|&i| queue[i].full_path.as_str()),
+    );
+    if save_log {
+        let _ = std::fs::create_dir_all(&log_dir);
+    }
+    let output_dir = log_dir.as_path();
     let batch_start = std::time::Instant::now();
     let mut file_counter: u32 = 0;
     let mut was_cancelled = false;
@@ -3019,7 +3029,7 @@ pub async fn run_encode_loop(
             "encode_log_{}.txt",
             chrono::Local::now().format("%Y%m%d_%H%M%S")
         );
-        let log_path = std::path::Path::new(&settings.output_folder).join(&log_filename);
+        let log_path = output_dir.join(&log_filename);
         match std::fs::File::create(&log_path) {
             Ok(f) => {
                 sink.log(&format!("  Log file: {}", log_path.display()));
@@ -4769,6 +4779,7 @@ pub async fn execute_post_action(action: &str) -> Result<(), String> {
     let mut proc = Command::new(cmd);
     proc.args(&args);
     ffbin::hide_window(&mut proc);
+    crate::host_env::restore(proc.as_std_mut());
     proc.spawn()
         .map_err(|e| format!("Failed to execute {}: {}", action, e))?;
 

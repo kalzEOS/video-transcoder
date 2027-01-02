@@ -18,10 +18,7 @@ pub fn run(command: &str) -> Result<(), String> {
     let mut shell = {
         let mut shell = std::process::Command::new("sh");
         shell.args(["-c", command]);
-        // The AppImage's bundled libraries would break system programs.
-        if std::env::var_os("APPDIR").is_some() {
-            shell.env_remove("LD_LIBRARY_PATH");
-        }
+        crate::host_env::restore(&mut shell);
         shell
     };
     crate::ffmpeg::hide_window_std(&mut shell);

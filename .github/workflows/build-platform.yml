@@ -258,6 +258,8 @@ jobs:
           cp ffmpeg-bin/ffprobe.exe bundle-gui/
           cp THIRD-PARTY-LICENCES bundle-gui/
           cd bundle-gui && 7z a -tzip -mx=9 ../artefacts/video-transcoder-windows-full.zip * && cd ..
+          # Only the GUI with FFmpeg is offered.
+          rm "artefacts/video-transcoder-windows.exe"
 
           # CLI full - zip with ffmpeg
           mkdir -p bundle-cli
@@ -295,6 +297,8 @@ jobs:
 
           # Use the same relocatable identity/layout checks for full bundles.
           python3 scripts/repack_appimage.py --appdir squashfs-root --runtime-from "$APPIMAGE" --output artefacts/video-transcoder-linux-full.AppImage --appimagetool "$PWD/appimagetool"
+          # Only the GUI with FFmpeg is offered.
+          rm "artefacts/$(basename "$APPIMAGE")"
 
           # CLI full - tar.gz with ffmpeg
           mkdir -p bundle-cli

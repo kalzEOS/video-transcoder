@@ -10,10 +10,12 @@ mod gpu;
 pub mod gpu_drawing;
 pub mod hdr10plus_pipeline;
 pub mod hevc_utils;
+pub mod host_env;
 mod hw_limits;
 mod keeps;
 #[cfg(any(feature = "custom-protocol", test))]
 mod log_buffer;
+pub mod log_folder;
 pub mod metadata_order;
 pub mod mkv_tags;
 mod output_integrity;
@@ -330,8 +332,10 @@ mod gui_commands {
         #[cfg(target_os = "linux")]
         {
             if let Some(parent) = p.parent() {
-                tokio::process::Command::new("xdg-open")
-                    .arg(parent.to_string_lossy().as_ref())
+                let mut opener = tokio::process::Command::new("xdg-open");
+                opener.arg(parent);
+                host_env::restore(opener.as_std_mut());
+                opener
                     .spawn()
                     .map_err(|e| format!("Could not reveal file: {e}"))?;
             }
@@ -368,8 +372,10 @@ mod gui_commands {
         }
         #[cfg(target_os = "linux")]
         {
-            tokio::process::Command::new("xdg-open")
-                .arg(&path)
+            let mut opener = tokio::process::Command::new("xdg-open");
+            opener.arg(&path);
+            host_env::restore(opener.as_std_mut());
+            opener
                 .spawn()
                 .map_err(|e| format!("Could not open file: {e}"))?;
         }

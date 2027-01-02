@@ -27,6 +27,16 @@ def remove_host_graphics_libraries(appdir):
             library.unlink()
 
 
+def use_native_wayland(appdir):
+    # The GTK hook forces X11, where a scaled screen shrinks the window. That
+    # avoided a crash from the libraries removed above.
+    for hook in appdir.glob('apprun-hooks/*.sh'):
+        text = hook.read_text()
+        lines = [line for line in text.splitlines(keepends=True)
+                 if not line.startswith('export GDK_BACKEND=x11')]
+        hook.write_text(''.join(lines))
+
+
 def prepare_permissions(appdir):
     # AppImage extraction/mkdir obey the build host's umask. The distributed
     # bundle must remain accessible to other users. Operate only on this
@@ -72,6 +82,7 @@ def main():
             shutil.copy2(args.binary, appdir / 'usr/bin/video-transcoder')
         prepare(appdir)
         remove_host_graphics_libraries(appdir)
+        use_native_wayland(appdir)
         prepare_permissions(appdir)
         offset = int(subprocess.check_output([str(runtime_source), '--appimage-offset']))
         if not 0 < offset < min(runtime_source.stat().st_size, 4 * 1024 * 1024):

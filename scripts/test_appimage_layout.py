@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 import unittest
 from appimage_layout import PROJECT, prepare, verify, png_size, desktop_values
-from repack_appimage import prepare_permissions, remove_host_graphics_libraries
+from repack_appimage import prepare_permissions, remove_host_graphics_libraries, use_native_wayland
 
 APP_ID = 'com.kalzi.videotranscoder'
 
@@ -45,6 +45,13 @@ class AppImageLayoutTests(unittest.TestCase):
             (lib / name).write_bytes(b'library')
         remove_host_graphics_libraries(self.root)
         self.assertEqual([path.name for path in lib.iterdir()], ['libgtk-3.so.0'])
+
+    def test_x11_is_not_forced(self):
+        hook = self.root / 'apprun-hooks/gtk.sh'
+        hook.parent.mkdir()
+        hook.write_text('export A=1\nexport GDK_BACKEND=x11 # reason\nexport B=2\n')
+        use_native_wayland(self.root)
+        self.assertEqual(hook.read_text(), 'export A=1\nexport B=2\n')
 
     def test_restrictive_build_permissions_do_not_make_bundle_private(self):
         self.root.chmod(0o700)
