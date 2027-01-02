@@ -491,6 +491,9 @@ body.resizing-log, body.resizing-log * { cursor: row-resize !important; user-sel
 @keyframes pop-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
 .modal-title { font-size: 16px; font-weight: 700; margin-bottom: var(--s3); color: var(--text); }
 .modal-body { font-size: 13px; color: var(--text-muted); line-height: 1.55; margin-bottom: var(--s4); }
+.update-notes { max-height: 45vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#update-state:empty, .update-status:empty { display: none; }
+.update-status { font-size: 12px; color: var(--text-muted); }
 .hdr-help-body p { margin: 0 0 var(--s2); }
 .hdr-help-body p:last-child { margin-bottom: 0; }
 .modal-buttons { display: flex; gap: var(--s2); justify-content: flex-end; flex-wrap: wrap; }

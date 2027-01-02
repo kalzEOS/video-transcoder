@@ -50,6 +50,7 @@ pub struct AppConfig {
     pub force_local: bool,
     pub temp_files_location: String,
     pub custom_temp_directory: String,
+    pub check_updates_on_startup: bool,
 }
 
 impl Default for AppConfig {
@@ -91,6 +92,7 @@ impl Default for AppConfig {
             force_local: false,
             temp_files_location: "automatic".to_string(),
             custom_temp_directory: String::new(),
+            check_updates_on_startup: false,
         }
     }
 }
