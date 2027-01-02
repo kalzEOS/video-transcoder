@@ -87,6 +87,7 @@ jobs:
             libgtk-3-dev \
             libsoup-3.0-dev \
             libjavascriptcoregtk-4.1-dev \
+            dconf-gsettings-backend \
             gpac
 
       - name: Cache Tauri CLI binary
@@ -294,6 +295,12 @@ jobs:
           mkdir -p squashfs-root/usr/share/licenses/gpac
           cp /usr/share/doc/gpac/copyright squashfs-root/usr/share/licenses/gpac/ || cp /usr/share/doc/libgpac11/copyright squashfs-root/usr/share/licenses/gpac/
           cp THIRD-PARTY-LICENCES squashfs-root/
+          # Without the dconf module GTK cannot read the user's settings and shows
+          # its default cursor. GIO_EXTRA_MODULES already points at this folder.
+          SYSTEM_LIB=/usr/lib/x86_64-linux-gnu
+          install -D -m 644 "$SYSTEM_LIB/gio/modules/libdconfsettings.so" squashfs-root/usr/lib/x86_64-linux-gnu/gio/modules/libdconfsettings.so
+          cp -L "$SYSTEM_LIB/libdconf.so.1" squashfs-root/usr/lib/libdconf.so.1
+          install -D -m 644 /usr/share/doc/dconf-gsettings-backend/copyright squashfs-root/usr/share/licenses/dconf/copyright
 
           # Use the same relocatable identity/layout checks for full bundles.
           python3 scripts/repack_appimage.py --appdir squashfs-root --runtime-from "$APPIMAGE" --output artefacts/Video-Transcoder.AppImage --appimagetool "$PWD/appimagetool"
