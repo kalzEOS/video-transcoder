@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Video Transcoder v3.0.0</title>
+  <title>Video Transcoder v3.0.1</title>
   <link rel="stylesheet" href="css/app.css" />
   <link rel="stylesheet" href="css/marquee.css" />
   <link rel="stylesheet" href="css/marquee-controls.css" />
@@ -458,9 +458,35 @@
               <span class="tooltip-text">Save a text log of the batch with the converted files: in the folder the first one goes to.</span>
             </div>
 
+            <div class="section-header">Updates</div>
+
+            <div class="form-row"><span>Version <span id="app-version"></span></span><button type="button" class="btn" id="btn-check-updates">Check now</button></div>
+
+            <div class="checkbox-row has-tooltip">
+              <input type="checkbox" id="chk-check-updates" />
+              <label for="chk-check-updates">Check for updates on startup</label>
+              <span class="tooltip-icon">?</span>
+              <span class="tooltip-text">Asks GitHub for a newer version each time the app opens. Nothing is installed without asking you.</span>
+            </div>
+
+            <div class="update-status" id="update-check-status" role="status"></div>
+
           </div>
         </div>
         <div class="modal-buttons"><button type="button" class="btn btn-primary" id="settings-close">Done</button></div>
+      </div>
+    </div>
+
+    <!-- ═══ Modal: Update ═══ -->
+    <div class="modal-overlay" id="modal-update" role="dialog" aria-modal="true" aria-labelledby="update-title">
+      <div class="modal-box">
+        <div class="modal-title" id="update-title"></div>
+        <div class="modal-body update-notes" id="update-notes" tabindex="0"></div>
+        <div class="modal-body" id="update-state" role="status"></div>
+        <div class="modal-buttons">
+          <button type="button" class="btn" id="update-later">Not now</button>
+          <button type="button" class="btn btn-primary" id="update-yes">Update</button>
+        </div>
       </div>
     </div>
 
@@ -624,6 +650,7 @@
   <script src="js/themed-select.js"></script>
   <script src="js/gpu-drawing.js"></script>
   <script src="js/settings-dialog.js"></script>
+  <script src="js/updater.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

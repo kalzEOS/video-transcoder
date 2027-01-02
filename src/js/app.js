@@ -86,6 +86,7 @@ let fileOver = false;              // the last file has ended, the next not begu
     const chkSaveLog      = $('#chk-save-log');
     const chkToast        = $('#chk-toast');
     const chkAutoClear    = $('#chk-auto-clear');
+    const chkCheckUpdates = $('#chk-check-updates');
     const chkForceLocal   = $('#chk-force-local');
     const selTempLocation = $('#sel-temp-location');
     const txtCustomTemp = $('#txt-custom-temp');
@@ -256,6 +257,7 @@ let fileOver = false;              // the last file has ended, the next not begu
         chkSaveLog.checked = cfg.saveLog || false;
         chkToast.checked = cfg.showToast || false;
         chkAutoClear.checked = cfg.autoClearCompleted || false;
+        chkCheckUpdates.checked = cfg.checkUpdatesOnStartup || false;
         chkForceLocal.checked = cfg.forceLocal || false;
         selTempLocation.value = cfg.tempFilesLocation || 'automatic';
         txtCustomTemp.value = cfg.customTempDirectory || '';
@@ -296,6 +298,7 @@ let fileOver = false;              // the last file has ended, the next not begu
               saveLog: chkSaveLog.checked,
               showToast: chkToast.checked,
               autoClearCompleted: chkAutoClear.checked,
+              checkUpdatesOnStartup: chkCheckUpdates.checked,
               forceLocal: chkForceLocal.checked,
               tempFilesLocation: selTempLocation.value,
               customTempDirectory: txtCustomTemp.value,
@@ -1703,7 +1706,7 @@ let fileOver = false;              // the last file has ended, the next not begu
         txtOutputFolder,
         chkOverwrite, chkDeleteSource, chkSaveLog, chkToast, chkAutoClear,
         chkPrecision, chkHardwareDecoding, numThreads, chkLowPriority, selPostAction, txtCustomCmd, numCountdown, selGpu,
-        selTempLocation, txtCustomTemp
+        selTempLocation, txtCustomTemp, chkCheckUpdates
       ];
       for (const el of simpleSaveControls) {
         el.addEventListener('change', scheduleConfigSave);

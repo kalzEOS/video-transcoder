@@ -118,6 +118,8 @@ pub struct BatchState {
     pub hw_fallback_offered: bool,
     pub overwrite_response: Option<String>,
     pub fallback_response: Option<String>,
+    /// The app is replacing its own files, so no batch may start.
+    pub updating: bool,
 }
 
 /// Result from add_paths_to_queue - includes the starting index so the

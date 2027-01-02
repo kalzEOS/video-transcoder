@@ -34,6 +34,8 @@ mod stall;
 pub mod temp_workspace;
 mod ten_bit;
 pub mod tracks;
+#[cfg(any(feature = "custom-protocol", test))]
+mod updater;
 pub mod video_format;
 mod video_tags;
 pub mod webp_decode;
@@ -639,6 +641,9 @@ mod gui_commands {
         // Reset batch state and set running
         {
             let mut b = state_arc.batch.lock().await;
+            if b.updating {
+                return Err("An update is being installed. Start again when it is done.".into());
+            }
             b.running = true;
             b.cancel_current = false;
             b.cancel_all = false;
@@ -1045,6 +1050,11 @@ pub fn run() {
             download_ffmpeg,
             reveal_file,
             open_file,
+            crate::updater::commands::app_version,
+            crate::updater::commands::check_for_update,
+            crate::updater::commands::install_update,
+            crate::updater::commands::cancel_update,
+            crate::updater::commands::restart_after_update,
         ])
         .setup(move |app| {
             let sink = tauri_sink::TauriSink::new(app.handle().clone());

@@ -83,8 +83,8 @@ Each download includes FFmpeg, so there is nothing else to install.
 
 | Platform | Download |
 |----------|----------|
-| **Windows** | `Video-Transcoder-<version>-windows-x86_64.zip` |
-| **Linux** | `Video-Transcoder-<version>-linux-x86_64.AppImage` |
+| **Windows** | `Video-Transcoder.zip` |
+| **Linux** | `Video-Transcoder.AppImage` |
 
 On Linux, mark the AppImage executable (`chmod +x`). On Windows, extract the zip to a folder.
 

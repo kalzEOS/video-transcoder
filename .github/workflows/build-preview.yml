@@ -6,7 +6,7 @@
 # `build-platform.yml` the real release uses, so what you download here is
 # built exactly like a shipped Windows build:
 #   - video-transcoder-windows.exe        portable GUI
-#   - video-transcoder-windows-full.zip   GUI + bundled ffmpeg/ffprobe (run without install)
+#   - Video-Transcoder.zip                GUI + bundled ffmpeg/ffprobe (run without install)
 #   - video-transcoder-cli-windows.exe    headless CLI
 #   - video-transcoder-cli-windows-full.zip
 #
