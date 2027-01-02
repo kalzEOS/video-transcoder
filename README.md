@@ -117,6 +117,8 @@ The downloads include FFmpeg. A build of your own needs it installed. The GUI of
 | Linux | x86_64 | VAAPI, NVENC, QSV |
 | macOS | x86_64 / ARM64 | VideoToolbox |
 
+**NVIDIA (NVENC) and macOS are untested.** I have neither, so they may not work as described. Reports are welcome.
+
 Hardware encoder detection covers HEVC, H.264, and AV1 codec families on all platforms. Each encoder is verified with a test encode at startup.
 
 <details>
